@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.OdsEditor" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">@color/btn_navy</item>
+        <item name="colorPrimaryDark">@color/btn_navy</item>
+        <item name="colorAccent">@color/btn_violet</item>
+        <item name="android:windowBackground">@color/page_bg</item>
+        <item name="android:statusBarColor">@color/btn_navy</item>
+    </style>
+</resources>

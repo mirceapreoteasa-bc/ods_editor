@@ -1,0 +1,10 @@
+<resources>
+    <!-- buttons, as in BAF_cap: yellow with red border, navy with violet border and yellow text -->
+    <color name="btn_yellow">#FFEB3B</color>
+    <color name="btn_red">#D32F2F</color>
+    <color name="btn_navy">#1A237E</color>
+    <color name="btn_violet">#8E24AA</color>
+    <color name="btn_text_yellow">#FFEB3B</color>
+    <color name="page_bg">#F4F4F4</color>
+    <color name="status_bg">#263238</color>
+</resources>

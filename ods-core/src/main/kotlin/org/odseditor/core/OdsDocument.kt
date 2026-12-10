@@ -1,0 +1,526 @@
+package org.odseditor.core
+
+import org.odseditor.core.Xml.attr
+import org.odseditor.core.Xml.isA
+import org.odseditor.core.formula.CellSource
+import org.odseditor.core.formula.Evaluator
+import org.odseditor.core.formula.FormulaException
+import org.odseditor.core.formula.Node as FNode
+import org.odseditor.core.formula.Parser
+import org.odseditor.core.formula.Syntax
+import org.odseditor.core.formula.UnsupportedFormula
+import org.w3c.dom.Document
+import org.w3c.dom.Element
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.time.LocalDateTime
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** Look of a new spreadsheet, from the Settings page. */
+data class NewDocDefaults(
+    val fontName: String = "Liberation Sans",
+    val fontSizePt: Float = 10f,
+    val textColor: Int = 0x000000,
+    val background: Int? = null,
+    val borders: Boolean = false,
+    val borderColor: Int = 0x000000,
+)
+
+/** A rectangle of cells, inclusive, 0-based. */
+data class CellRange(val r1: Int, val c1: Int, val r2: Int, val c2: Int) {
+    val rows get() = r2 - r1 + 1
+    val cols get() = c2 - c1 + 1
+    companion object {
+        fun of(r: Int, c: Int, r2: Int, c2: Int) = CellRange(minOf(r, r2), minOf(c, c2), maxOf(r, r2), maxOf(c, c2))
+    }
+}
+
+/**
+ * An opened .ods package. Only content.xml (and styles.xml when needed) is parsed; every other
+ * part of the zip is written back byte for byte, so pictures, settings, macros and anything else
+ * the editor does not understand survive a save.
+ */
+class OdsDocument private constructor(
+    private val entries: LinkedHashMap<String, ByteArray>,
+    val content: Document,
+    val stylesXml: Document?,
+) {
+    val styles = StyleBook(this)
+    val sheets: MutableList<OdsSheet> = ArrayList()
+
+    /** Changed since opened or last saved. */
+    var modified = false
+        private set
+
+    /** Sets [modified] again, e.g. when writing the saved bytes to the phone failed. */
+    fun markModified() { modified = true }
+
+    /** Goes up with every change; tells undo whether anything happened since a checkpoint. */
+    private var version = 0L
+
+    private fun touch() { modified = true; version++ }
+
+    // ------------------------------------------------------------------ undo
+
+    private class Snapshot(val label: String, val version: Long, val packed: ByteArray)
+
+    private val undoStack = ArrayDeque<Snapshot>()
+    private var batchDepth = 0
+
+    /** What Undo would take back, or null. */
+    val undoLabel: String? get() = undoStack.lastOrNull { it.version != version }?.label
+
+    /**
+     * Remembers the sheet data before a change. Only content.xml is kept: the editor never
+     * changes the other parts of the file. Compressed; at most [MAX_UNDO] steps / 40 MB.
+     */
+    private fun checkpoint(label: String) {
+        if (batchDepth > 0) return
+        val top = undoStack.lastOrNull()
+        if (top != null && top.version == version) undoStack.removeLast() // nothing changed since: replace
+        undoStack.addLast(Snapshot(label, version, pack(Xml.serialize(content))))
+        while (undoStack.size > MAX_UNDO || (undoStack.size > 1 && undoStack.sumOf { it.packed.size.toLong() } > 40L * 1024 * 1024)) undoStack.removeFirst()
+    }
+
+    /** Runs [block] as one undo step (Paste fills many cells but is undone at once). */
+    fun <T> batch(label: String, block: () -> T): T {
+        checkpoint(label)
+        batchDepth++
+        try { return block() } finally { batchDepth-- }
+    }
+
+    /** Takes back the last change. Returns its name, or null when there is nothing to undo. */
+    fun undo(): String? {
+        while (true) {
+            val top = undoStack.removeLastOrNull() ?: return null
+            if (top.version == version) continue // taken before a change that never happened
+            val fresh = Xml.parse(unpack(top.packed), "undo copy")
+            content.replaceChild(content.importNode(fresh.documentElement, true), content.documentElement)
+            loadSheets()
+            styles.reset()
+            parsedFormulas.clear()
+            touch()
+            return top.label
+        }
+    }
+
+    private fun pack(b: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out, java.util.zip.Deflater(java.util.zip.Deflater.BEST_SPEED)).use { it.write(b) }
+        return out.toByteArray()
+    }
+
+    private fun unpack(b: ByteArray): ByteArray = java.util.zip.InflaterInputStream(ByteArrayInputStream(b)).use { it.readBytes() }
+
+    var now: () -> LocalDateTime = { LocalDateTime.now() }
+
+    private val parsedFormulas = HashMap<String, FNode?>()
+
+    init { loadSheets() }
+
+    private fun loadSheets() {
+        sheets.clear()
+        val spreadsheet = spreadsheetElement()
+        for (t in Xml.children(spreadsheet)) if (t.isA(Ns.TABLE, "table")) sheets.add(OdsSheet(this, t))
+        if (sheets.isEmpty()) throw OdsFormatException("The spreadsheet has no sheets")
+    }
+
+    private fun spreadsheetElement(): Element {
+        val body = Xml.child(content.documentElement, Ns.OFFICE, "body") ?: throw OdsFormatException("content.xml has no office:body")
+        return Xml.child(body, Ns.OFFICE, "spreadsheet") ?: throw OdsFormatException("Not a spreadsheet")
+    }
+
+    fun sheetIndex(name: String): Int = sheets.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+
+    // ------------------------------------------------------------------ editing
+
+    /**
+     * Puts what the user typed into a cell: a formula ("=..."), a number, a percent, a date,
+     * TRUE/FALSE or text. The cell keeps its formatting. Throws [FormulaException] for a
+     * formula that cannot be understood, leaving the cell unchanged.
+     */
+    fun setInput(sheet: Int, r: Int, c: Int, input: String, recalcAll: Boolean) {
+        checkpoint("Typing in ${CellRef.name(r, c)}")
+        val sh = sheets[sheet]
+        if (input.startsWith("=") && input.trim().length > 1) {
+            val odf = Syntax.userToOdf(input.trim())
+            val el = sh.ensureCell(r, c)
+            sh.writeValue(el, Value.Empty, odf, "")
+            sh.reindex()
+            touch()
+            if (recalcAll) recalcAll() else recalculateCell(sheet, r, c)
+            return
+        }
+        val v = OdsSheet.parseInput(input)
+        if (v == Value.Empty && sh.cellElement(r, c) == null) return
+        val el = sh.ensureCell(r, c)
+        // a typed plain number in a date / percent / currency cell keeps that kind
+        val stored = if (v is Value.Num && v.kind == NumKind.FLOAT) {
+            when (sh.storedValue(r, c).let { (it as? Value.Num)?.kind }) {
+                NumKind.PERCENT -> v.copy(kind = NumKind.PERCENT)
+                NumKind.CURRENCY -> v.copy(kind = NumKind.CURRENCY)
+                else -> v
+            }
+        } else v
+        sh.writeValue(el, stored, null, showText(stored, sh.cellStyleName(r, c)))
+        sh.reindex()
+        touch()
+        if (recalcAll) recalcAll()
+    }
+
+    private fun showText(v: Value, styleName: String?): String = when (v) {
+        is Value.Text -> v.s
+        else -> styles.formatValue(v, styleName)
+    }
+
+    /** Applies a toolbar format change to every cell of [range] (at most 20 000 cells). */
+    fun format(sheet: Int, range: CellRange, change: StyleChange) {
+        require(range.rows.toLong() * range.cols <= 20_000) { "Select fewer cells (at most 20 000)" }
+        checkpoint("Formatting")
+        val sh = sheets[sheet]
+        val memo = HashMap<String?, String>()
+        for (r in range.r1..range.r2) for (c in range.c1..range.c2) {
+            val base = sh.cellStyleName(r, c)
+            val name = memo.getOrPut(base) { styles.derive(base, change) }
+            val el = sh.ensureCell(r, c)
+            Xml.setAttr(el, Ns.TABLE, "style-name", name)
+        }
+        sh.reindex()
+        touch()
+    }
+
+    /** Copies style name of one cell to another of the same document (used by Paste). */
+    fun setStyleName(sheet: Int, r: Int, c: Int, name: String?) {
+        checkpoint("Formatting")
+        val sh = sheets[sheet]
+        val el = sh.ensureCell(r, c)
+        if (name == null) el.removeAttributeNS(Ns.TABLE, "style-name") else Xml.setAttr(el, Ns.TABLE, "style-name", name)
+        touch()
+    }
+
+    internal fun ensureFontFace(name: String) {
+        val root = content.documentElement
+        var decls = Xml.child(root, Ns.OFFICE, "font-face-decls")
+        if (decls == null) {
+            decls = Xml.create(content, Ns.OFFICE, "font-face-decls")
+            val before = Xml.child(root, Ns.OFFICE, "automatic-styles") ?: Xml.child(root, Ns.OFFICE, "body")
+            root.insertBefore(decls, before)
+        }
+        if (Xml.children(decls).any { it.isA(Ns.STYLE, "font-face") && it.getAttributeNS(Ns.STYLE, "name") == name }) return
+        val ff = Xml.create(content, Ns.STYLE, "font-face")
+        Xml.setAttr(ff, Ns.STYLE, "name", name)
+        Xml.setAttr(ff, Ns.SVG, "font-family", if (name.contains(' ')) "'$name'" else name)
+        Xml.setAttr(ff, Ns.STYLE, "font-family-generic", genericFamily(name))
+        decls.appendChild(ff)
+    }
+
+    // ------------------------------------------------------------------ formulas
+
+    private fun parsed(odf: String): FNode? = parsedFormulas.getOrPut(odf) {
+        runCatching { Parser(Syntax.tokenize(Syntax.odfToUser(odf))).parseAll() }.getOrNull()
+    }
+
+    private inner class Recalc(private val all: Boolean, private val only: Triple<Int, Int, Int>?) : CellSource {
+        val memo = HashMap<Long, Value>()
+        val visiting = HashSet<Long>()
+        val results = HashMap<Long, Value>()   // formula cells we computed (to write back)
+
+        private fun key(s: Int, r: Int, c: Int) = (s.toLong() shl 52) or (r.toLong() shl 20) or c.toLong()
+
+        override fun sheetIndex(name: String) = this@OdsDocument.sheetIndex(name)
+        override fun usedRows(sheet: Int) = sheets[sheet].usedRows
+        override fun usedCols(sheet: Int) = sheets[sheet].usedCols
+        override fun now(): LocalDateTime = this@OdsDocument.now()
+
+        override fun value(sheet: Int, row: Int, col: Int): Value {
+            val k = key(sheet, row, col)
+            memo[k]?.let { return it }
+            val sh = sheets[sheet]
+            val f = sh.formula(row, col)
+            val compute = f != null && (all || (only != null && only == Triple(sheet, row, col)))
+            if (!compute) return sh.storedValue(row, col).also { memo[k] = it }
+            if (!visiting.add(k)) return Value.Err(Errors.CIRC)
+            try {
+                val node = parsed(f!!)
+                val v = if (node == null) sh.storedValue(row, col)
+                else try {
+                    Evaluator(this, sheet, row, col).evaluate(node).also { results[k] = it }
+                } catch (e: UnsupportedFormula) {
+                    sh.storedValue(row, col)
+                }
+                memo[k] = v
+                return v
+            } finally {
+                visiting.remove(k)
+            }
+        }
+    }
+
+    /** Recomputes every formula in the workbook and stores the new results. Returns how many changed. */
+    fun recalculate(): Int {
+        checkpoint("Recalculate")
+        return recalcAll()
+    }
+
+    private fun recalcAll(): Int {
+        val rc = Recalc(true, null)
+        val cells = ArrayList<Triple<Int, Int, Int>>()
+        for ((si, sh) in sheets.withIndex()) {
+            splitRepeatedFormulas(sh)
+            for (r in 0 until sh.usedRows) for (c in 0 until sh.usedCols) if (sh.formula(r, c) != null) cells.add(Triple(si, r, c))
+        }
+        var changed = 0
+        for ((s, r, c) in cells) rc.value(s, r, c)
+        for ((s, r, c) in cells) {
+            val k = (s.toLong() shl 52) or (r.toLong() shl 20) or c.toLong()
+            val v = rc.results[k] ?: continue
+            if (store(s, r, c, v)) changed++
+        }
+        return changed
+    }
+
+    private fun recalculateCell(s: Int, r: Int, c: Int) {
+        val rc = Recalc(false, Triple(s, r, c))
+        val v = rc.value(s, r, c)
+        store(s, r, c, v)
+    }
+
+    /** Writes a formula result into the cell; false when it was already there. */
+    private fun store(s: Int, r: Int, c: Int, v0: Value): Boolean {
+        val sh = sheets[s]
+        val old = sh.storedValue(r, c)
+        // a plain number result in a cell formatted as date / percent / currency keeps that kind
+        val v = if (v0 is Value.Num && v0.kind == NumKind.FLOAT && old is Value.Num && old.kind != NumKind.FLOAT) v0.copy(kind = old.kind) else v0
+        val shown = showText(v, sh.cellStyleName(r, c))
+        if (old == v && sh.info(r, c).display == shown) return false
+        val el = sh.cellElement(r, c) ?: return false
+        val f = sh.formula(r, c) ?: return false
+        sh.writeValue(el, v, f, shown)
+        touch()
+        return true
+    }
+
+    /** A formula repeated over several cells is split so each one can hold its own result. */
+    private fun splitRepeatedFormulas(sh: OdsSheet) {
+        val todo = ArrayList<Pair<Int, Int>>()
+        for (r in 0 until sh.usedRows) for (c in 0 until sh.usedCols) {
+            val el = sh.cellElement(r, c) ?: continue
+            if (el.hasAttributeNS(Ns.TABLE, "formula") &&
+                (el.hasAttributeNS(Ns.TABLE, "number-columns-repeated") || (el.parentNode as Element).hasAttributeNS(Ns.TABLE, "number-rows-repeated"))
+            ) todo.add(r to c)
+            if (todo.size > 10_000) break
+        }
+        for ((r, c) in todo) sh.ensureCell(r, c)
+    }
+
+    /** The result a formula would give in (r, c), without storing it; for checking input. */
+    fun tryFormula(sheet: Int, r: Int, c: Int, user: String): Value {
+        val node = Parser(Syntax.tokenize(user)).parseAll()
+        return try { Evaluator(Recalc(false, null), sheet, r, c).evaluate(node) } catch (e: UnsupportedFormula) { Value.Err(Errors.NAME) }
+    }
+
+    // ------------------------------------------------------------------ rows and columns
+
+    /** Inserts [count] empty rows before row [at] of [sheet]; formulas everywhere follow. */
+    fun insertRows(sheet: Int, at: Int, count: Int, recalc: Boolean = true) = insert(sheet, at, count, rows = true, recalc = recalc)
+
+    /** Inserts [count] empty columns before column [at] of [sheet]; formulas everywhere follow. */
+    fun insertColumns(sheet: Int, at: Int, count: Int, recalc: Boolean = true) = insert(sheet, at, count, rows = false, recalc = recalc)
+
+    /** Deletes [count] rows from row [at] of [sheet]; formulas pointing there become #REF!. */
+    fun deleteRows(sheet: Int, at: Int, count: Int, recalc: Boolean = true) = insert(sheet, at, count, rows = true, delete = true, recalc = recalc)
+
+    /** Deletes [count] columns from column [at] of [sheet]. */
+    fun deleteColumns(sheet: Int, at: Int, count: Int, recalc: Boolean = true) = insert(sheet, at, count, rows = false, delete = true, recalc = recalc)
+
+    private fun insert(sheet: Int, at: Int, count: Int, rows: Boolean, delete: Boolean = false, recalc: Boolean) {
+        require(count in 1..100_000) { "Too many at a time" }
+        checkpoint((if (delete) "Delete " else "Insert ") + (if (rows) "row" else "column"))
+        val target = sheets[sheet]
+        val targetName = target.name
+        // fix formulas first, while their cells are still easy to find
+        for ((si, sh) in sheets.withIndex()) {
+            for (el in sh.formulaCells()) {
+                val odf = el.getAttributeNS(Ns.TABLE, "formula")
+                val user = runCatching { Syntax.odfToUser(odf) }.getOrNull() ?: continue
+                val moved = runCatching {
+                    val onSheet = { ref: String? -> if (ref == null) si == sheet else ref.equals(targetName, ignoreCase = true) }
+                    if (delete) Syntax.shiftForDelete(user, onSheet, at, count, rows) else Syntax.shiftForInsert(user, onSheet, at, count, rows)
+                }.getOrNull() ?: continue
+                runCatching { Syntax.userToOdf(moved) }.onSuccess { Xml.setAttr(el, Ns.TABLE, "formula", it) }
+            }
+        }
+        when {
+            delete && rows -> target.deleteRows(at, count)
+            delete -> target.deleteColumns(at, count)
+            rows -> target.insertRows(at, count)
+            else -> target.insertColumns(at, count)
+        }
+        parsedFormulas.clear()
+        styles.invalidate()
+        touch()
+        if (recalc) recalcAll()
+    }
+
+    // ------------------------------------------------------------------ sheets
+
+    fun addSheet(name: String): Int {
+        checkpoint("Add sheet")
+        val spreadsheet = spreadsheetElement()
+        val t = Xml.create(content, Ns.TABLE, "table")
+        Xml.setAttr(t, Ns.TABLE, "name", name)
+        val col = Xml.create(content, Ns.TABLE, "table-column")
+        t.appendChild(col)
+        val row = Xml.create(content, Ns.TABLE, "table-row")
+        row.appendChild(Xml.create(content, Ns.TABLE, "table-cell"))
+        t.appendChild(row)
+        val lastTable = sheets.last().table
+        spreadsheet.insertBefore(t, lastTable.nextSibling)
+        sheets.add(OdsSheet(this, t))
+        touch()
+        return sheets.size - 1
+    }
+
+    // ------------------------------------------------------------------ saving
+
+    /** The package as .ods bytes. Clears [modified]. */
+    fun save(): ByteArray {
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            val mimetype = (entries["mimetype"] ?: MIME_ODS.toByteArray(Charsets.US_ASCII))
+            zip.putNextEntry(ZipEntry("mimetype").apply {
+                method = ZipEntry.STORED
+                size = mimetype.size.toLong()
+                compressedSize = mimetype.size.toLong()
+                crc = CRC32().also { it.update(mimetype) }.value
+            })
+            zip.write(mimetype)
+            zip.closeEntry()
+            for ((name, bytes) in entries) {
+                if (name == "mimetype") continue
+                val data = when (name) {
+                    "content.xml" -> Xml.serialize(content)
+                    "styles.xml" -> stylesXml?.let { Xml.serialize(it) } ?: bytes
+                    else -> bytes
+                }
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        modified = false
+        return out.toByteArray()
+    }
+
+    companion object {
+        const val MIME_ODS = "application/vnd.oasis.opendocument.spreadsheet"
+        const val MIME_ODT = "application/vnd.oasis.opendocument.text"
+        const val MAX_ENTRY_BYTES = 48L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 160L * 1024 * 1024
+        const val MAX_ENTRIES = 5_000
+        const val MAX_UNDO = 30
+
+        fun load(bytes: ByteArray): OdsDocument {
+            val entries = LinkedHashMap<String, ByteArray>()
+            var total = 0L
+            try {
+                ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
+                    while (true) {
+                        val e = zin.nextEntry ?: break
+                        if (entries.size >= MAX_ENTRIES) throw OdsFormatException("Too many parts in the file")
+                        if (e.name.contains("..") || e.name.startsWith("/")) throw OdsFormatException("Bad part name ${e.name}")
+                        val buf = ByteArrayOutputStream()
+                        val chunk = ByteArray(32 * 1024)
+                        var size = 0L
+                        while (true) {
+                            val n = zin.read(chunk)
+                            if (n < 0) break
+                            size += n; total += n
+                            if (size > MAX_ENTRY_BYTES) throw OdsFormatException("${e.name} is too large to open on a phone")
+                            if (total > MAX_TOTAL_BYTES) throw OdsFormatException("The file is too large to open on a phone")
+                            buf.write(chunk, 0, n)
+                        }
+                        entries[e.name] = buf.toByteArray()
+                    }
+                }
+            } catch (e: OdsFormatException) {
+                throw e
+            } catch (e: Exception) {
+                throw OdsFormatException("Not a readable .ods file (${e.message ?: e.javaClass.simpleName})")
+            }
+            if (entries.isEmpty()) throw OdsFormatException("Not an .ods file: it is not a zip package")
+            val mime = entries["mimetype"]?.toString(Charsets.US_ASCII)?.trim()
+            if (mime == MIME_ODT || mime == "application/vnd.oasis.opendocument.text-template")
+                throw OdsFormatException("This is a text document (.odt). Text documents come in the next version.")
+            if (mime != null && !mime.startsWith(MIME_ODS))
+                throw OdsFormatException("Not a spreadsheet ($mime)")
+            val contentBytes = entries["content.xml"] ?: throw OdsFormatException("No content.xml: not an OpenDocument file")
+            val content = Xml.parse(contentBytes, "content.xml")
+            val styles = entries["styles.xml"]?.let { Xml.parse(it, "styles.xml") }
+            return OdsDocument(entries, content, styles)
+        }
+
+        /** A blank spreadsheet with one sheet, styled from the Settings defaults. */
+        fun newSpreadsheet(d: NewDocDefaults = NewDocDefaults()): OdsDocument {
+            val e = LinkedHashMap<String, ByteArray>()
+            e["mimetype"] = MIME_ODS.toByteArray(Charsets.US_ASCII)
+            e["content.xml"] = Templates.content(d).toByteArray(Charsets.UTF_8)
+            e["styles.xml"] = Templates.styles(d).toByteArray(Charsets.UTF_8)
+            e["meta.xml"] = Templates.meta().toByteArray(Charsets.UTF_8)
+            e["META-INF/manifest.xml"] = Templates.manifest().toByteArray(Charsets.UTF_8)
+            val doc = OdsDocument(e, Xml.parse(e["content.xml"]!!, "content.xml"), Xml.parse(e["styles.xml"]!!, "styles.xml"))
+            return doc
+        }
+
+        internal fun genericFamily(name: String): String {
+            val n = name.lowercase()
+            return when {
+                n.contains("mono") || n.contains("courier") || n.contains("consol") -> "modern"
+                n.contains("serif") && !n.contains("sans") || n.contains("times") || n.contains("georgia") -> "roman"
+                else -> "swiss"
+            }
+        }
+    }
+}
+
+internal object Templates {
+    private const val NS = "xmlns:office=\"${Ns.OFFICE}\" xmlns:style=\"${Ns.STYLE}\" xmlns:text=\"${Ns.TEXT}\" " +
+        "xmlns:table=\"${Ns.TABLE}\" xmlns:fo=\"${Ns.FO}\" xmlns:number=\"${Ns.NUMBER}\" xmlns:svg=\"${Ns.SVG}\""
+
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+
+    private fun fontDecl(name: String) =
+        "<style:font-face style:name=\"${esc(name)}\" svg:font-family=\"${esc(if (name.contains(' ')) "'$name'" else name)}\" " +
+            "style:font-family-generic=\"${OdsDocument.genericFamily(name)}\"/>"
+
+    fun content(d: NewDocDefaults) = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content $NS office:version="1.3"><office:font-face-decls>${fontDecl(d.fontName)}</office:font-face-decls><office:automatic-styles><style:style style:name="co1" style:family="table-column"><style:table-column-properties fo:break-before="auto" style:column-width="2.258cm"/></style:style><style:style style:name="ro1" style:family="table-row"><style:table-row-properties style:row-height="${rowHeight(d)}" fo:break-before="auto" style:use-optimal-row-height="true"/></style:style><style:style style:name="ta1" style:family="table" style:master-page-name="Default"><style:table-properties table:display="true" style:writing-mode="lr-tb"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Sheet1" table:style-name="ta1"><table:table-column table:style-name="co1" table:number-columns-repeated="26" table:default-cell-style-name="Default"/><table:table-row table:style-name="ro1" table:number-rows-repeated="100"><table:table-cell table:number-columns-repeated="26"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>
+"""
+
+    private fun rowHeight(d: NewDocDefaults): String {
+        val cm = maxOf(0.452, d.fontSizePt * 1.6 / 72 * 2.54)
+        return String.format(java.util.Locale.ROOT, "%.3fcm", cm)
+    }
+
+    fun styles(d: NewDocDefaults): String {
+        val color = StyleBook.hex(d.textColor)
+        val size = StyleBook.ptText(d.fontSizePt)
+        val bg = d.background?.let { " fo:background-color=\"${StyleBook.hex(it)}\"" } ?: ""
+        val border = if (d.borders) " fo:border=\"0.06pt solid ${StyleBook.hex(d.borderColor)}\"" else ""
+        val cellProps = if (bg.isNotEmpty() || border.isNotEmpty()) "<style:table-cell-properties$bg$border/>" else ""
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles $NS office:version="1.3"><office:font-face-decls>${fontDecl(d.fontName)}</office:font-face-decls><office:styles><style:default-style style:family="table-cell"><style:paragraph-properties style:tab-stop-distance="1.25cm"/><style:text-properties style:font-name="${esc(d.fontName)}" fo:font-size="$size" fo:color="$color" fo:language="en" fo:country="CA"/></style:default-style><number:number-style style:name="N0"><number:number number:min-integer-digits="1"/></number:number-style><style:style style:name="Default" style:family="table-cell">$cellProps</style:style></office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties style:writing-mode="lr-tb"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="pm1"/></office:master-styles></office:document-styles>
+"""
+    }
+
+    fun meta() = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-meta xmlns:office="${Ns.OFFICE}" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>ods_editor for Android</meta:generator></office:meta></office:document-meta>
+"""
+
+    fun manifest() = """<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${OdsDocument.MIME_ODS}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>
+"""
+}

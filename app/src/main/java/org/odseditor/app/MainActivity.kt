@@ -1,0 +1,669 @@
+package org.odseditor.app
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import org.odseditor.core.CellRange
+import org.odseditor.core.CellRef
+import org.odseditor.core.OdsDocument
+import org.odseditor.core.OdsFormatException
+import org.odseditor.core.StyleChange
+import org.odseditor.core.formula.FormulaException
+import org.odseditor.core.formula.FunctionList
+import org.odseditor.core.formula.Syntax
+import java.util.concurrent.Executors
+
+/** What stays open while the screen is rebuilt (the activity keeps no state of its own). */
+object Session {
+    var doc: OdsDocument? = null
+    var uri: Uri? = null
+    var name: String = ""
+    var sheet = 0
+    var editing = false
+    var clip: Clip? = null
+    var lastCopiedText: String? = null
+
+    class ClipCell(val input: String, val formula: String?, val styleName: String?)
+    class Clip(val doc: OdsDocument, val r0: Int, val c0: Int, val cells: List<List<ClipCell>>)
+}
+
+class MainActivity : AppCompatActivity(), SheetView.Listener {
+
+    private lateinit var prefs: Prefs
+    private lateinit var sheetView: SheetView
+    private lateinit var input: EditText
+    private lateinit var cellName: TextView
+    private lateinit var status: TextView
+    private lateinit var tabs: LinearLayout
+    private val buttons = HashMap<String, Button>()
+    private val io = Executors.newSingleThreadExecutor()
+    private var busy = false
+
+    // ------------------------------------------------------------------ setup
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        Ui.keepClearOfBars(this)
+        prefs = Prefs(this)
+        sheetView = findViewById(R.id.sheet)
+        input = findViewById(R.id.input)
+        cellName = findViewById(R.id.cellName)
+        status = findViewById(R.id.status)
+        tabs = findViewById(R.id.sheetTabs)
+        sheetView.listener = this
+        buildToolbar()
+        Ui.style(findViewById(R.id.ok), Ui.Kind.NAVY_VIOLET)
+        findViewById<Button>(R.id.ok).setOnClickListener { commitInput(moveDown = false) }
+        input.setOnEditorActionListener { _, actionId, ev ->
+            if (actionId == EditorInfo.IME_ACTION_DONE || (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER && ev.action == KeyEvent.ACTION_DOWN)) {
+                commitInput(moveDown = true); true
+            } else false
+        }
+        if (Session.doc == null) {
+            Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
+            Session.uri = null
+            Session.name = "New spreadsheet.ods"
+        }
+        showDocument(keepSelection = savedInstanceState != null)
+        handleViewIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleViewIntent(intent)
+    }
+
+    private fun handleViewIntent(i: Intent?) {
+        val uri = i?.data ?: return
+        if (i.action != Intent.ACTION_VIEW && i.action != Intent.ACTION_EDIT) return
+        i.data = null
+        confirmDiscard { openUri(uri, persist = false) }
+    }
+
+    private val rowsOfButtons = listOf(
+        listOf("Open", "Start\nEditing", "Copy", "Insert\nrow", "Exit"),
+        listOf("Save", "Stop\nEditing", "Paste", "Insert\ncolumn", "Formula"),
+        listOf("Save As", "Font", "Undo", "Select", "Settings"),
+    )
+    private val fileButtons = setOf("Open", "Save", "Save As", "Exit", "Settings")
+
+    private fun buildToolbar() {
+        val grid = findViewById<LinearLayout>(R.id.toolbarGrid)
+        val side = findViewById<android.widget.FrameLayout>(R.id.sidePanel)
+        val main = findViewById<LinearLayout>(R.id.mainColumn)
+        grid.removeAllViews()
+        buttons.clear()
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        // landscape: the panel sits on the right, the sheet gets the full height.
+        // Each column of the sketch becomes one row of the panel.
+        (grid.parent as ViewGroup).removeView(grid)
+        if (landscape) {
+            side.addView(grid, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            side.visibility = View.VISIBLE
+        } else {
+            main.addView(grid, 0, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            side.visibility = View.GONE
+        }
+        val layoutRows = if (landscape) rowsOfButtons[0].indices.map { c -> rowsOfButtons.map { it[c] } } else rowsOfButtons
+        val m = Ui.dp(this, 2.5f).toInt()
+        for (row in layoutRows) {
+            val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+            for (label in row) {
+                val key = label.replace("\n", " ")
+                if (label.isEmpty()) {
+                    line.addView(View(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(m, m, m, m) })
+                    continue
+                }
+                val b = Ui.button(this, label, if (key in fileButtons) Ui.Kind.YELLOW_RED else Ui.Kind.NAVY_VIOLET) { onButton(key) }
+                b.setLineSpacing(0f, 0.9f)
+                // shrink the text to fit instead of breaking a word ("Formul-a")
+                b.maxLines = if (label.contains('\n')) 2 else 1
+                b.setAutoSizeTextTypeUniformWithConfiguration(8, if (label.contains('\n')) 13 else 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                buttons[key] = b
+                line.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(m, m, m, m) })
+            }
+            grid.addView(line, if (landscape) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                else LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46f).toInt() + 2 * m))
+        }
+    }
+
+    private fun onButton(key: String) {
+        if (busy) { toast("Please wait…"); return }
+        when (key) {
+            "Open" -> openMenu()
+            "Start Editing" -> startEditing()
+            "Stop Editing" -> stopEditing()
+            "Copy" -> copy()
+            "Paste" -> needEditing { paste() }
+            "Undo" -> needEditing { undo() }
+            "Insert row" -> needEditing { insertMenu(rows = true) }
+            "Insert column" -> needEditing { insertMenu(rows = false) }
+            "Formula" -> needEditing { formulaMenu() }
+            "Font" -> needEditing { fontMenu() }
+            "Select" -> toggleSelect()
+            "Save" -> save()
+            "Save As" -> saveAs()
+            "Settings" -> startActivity(Intent(this, SettingsActivity::class.java))
+            "Exit" -> confirmDiscard(exiting = true) { Session.doc = null; finishAndRemoveTask() }
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        buildToolbar()
+        updateButtons()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateStatus() // Recalculate may have changed in Settings
+    }
+
+    // ------------------------------------------------------------------ showing the document
+
+    private val doc get() = Session.doc!!
+
+    private fun showDocument(keepSelection: Boolean = false) {
+        if (Session.sheet >= doc.sheets.size) Session.sheet = 0
+        val r = sheetView.anchorR; val c = sheetView.anchorC; val range = sheetView.range
+        sheetView.sheet = doc.sheets[Session.sheet]
+        if (keepSelection) sheetView.setRange(r, c, range) else sheetView.select(0, 0)
+        buildTabs()
+        updateStatus()
+        updateButtons()
+    }
+
+    private fun buildTabs() {
+        tabs.removeAllViews()
+        val h = Ui.dp(this, 36f).toInt()
+        val m = Ui.dp(this, 2f).toInt()
+        doc.sheets.forEachIndexed { i, s ->
+            val b = Ui.button(this, s.name, if (i == Session.sheet) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET) {
+                if (Session.sheet != i) { Session.sheet = i; showDocument() }
+            }
+            b.textSize = 13f
+            b.setPadding(Ui.dp(this, 12f).toInt(), 0, Ui.dp(this, 12f).toInt(), 0)
+            tabs.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h).apply { setMargins(m, m, m, m) })
+        }
+        if (Session.editing) {
+            val add = Ui.button(this, "+ Sheet", Ui.Kind.YELLOW_RED) { addSheet() }
+            add.textSize = 13f
+            add.setPadding(Ui.dp(this, 12f).toInt(), 0, Ui.dp(this, 12f).toInt(), 0)
+            tabs.addView(add, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h).apply { setMargins(m, m, m, m) })
+        }
+        (tabs.parent as HorizontalScrollView).post {
+            tabs.getChildAt(Session.sheet)?.let { (tabs.parent as HorizontalScrollView).smoothScrollTo(it.left, 0) }
+        }
+    }
+
+    private fun updateStatus() {
+        val mode = if (Session.editing) "EDITING" else "VIEW ONLY"
+        val star = if (doc.modified) " *" else ""
+        val sel = if (sheetView.selectMode) "  ·  SELECT ON" else ""
+        // mode first: on a narrow screen the file name is what gets cut
+        status.text = "$mode$sel  ·  Recalc ${if (prefs.recalculate) "ON" else "OFF"}  ·  ${Session.name}$star"
+    }
+
+    private fun updateButtons() {
+        Ui.style(buttons["Start Editing"]!!, if (Session.editing) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
+        Ui.style(buttons["Select"]!!, if (sheetView.selectMode) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
+        buttons["Select"]!!.text = if (sheetView.selectMode) "Select\nON" else "Select"
+        for (k in listOf("Paste", "Insert row", "Insert column", "Formula", "Font", "Stop Editing", "Undo")) {
+            buttons[k]!!.alpha = if (Session.editing) 1f else 0.45f
+        }
+                input.isEnabled = Session.editing
+        input.hint = if (Session.editing) "Type here, then OK" else "Press Start Editing to change cells"
+    }
+
+    override fun onSelectionChanged(anchorRow: Int, anchorCol: Int, range: CellRange) {
+        val name = CellRef.name(anchorRow, anchorCol)
+        cellName.text = if (range.rows > 1 || range.cols > 1)
+            "${CellRef.name(range.r1, range.c1)}:${CellRef.name(range.r2, range.c2)}" else name
+        val info = doc.sheets[Session.sheet].info(anchorRow, anchorCol)
+        input.setText(info.input)
+        if (Session.editing) input.setSelection(input.text.length)
+    }
+
+    override fun onCellDoubleTap(row: Int, col: Int) {
+        if (!Session.editing) { toast("Press Start Editing first"); return }
+        focusInput()
+    }
+
+    private fun focusInput() {
+        input.requestFocus()
+        input.setSelection(input.text.length)
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun hideKeyboard() {
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
+        input.clearFocus()
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    // ------------------------------------------------------------------ editing
+
+    private fun needEditing(block: () -> Unit) {
+        if (!Session.editing) toast("Press Start Editing first") else block()
+    }
+
+    private fun startEditing() {
+        Session.editing = true
+        updateButtons(); updateStatus(); buildTabs()
+        toast("Editing on: tap a cell, type, press OK")
+    }
+
+    private fun stopEditing() {
+        if (!Session.editing) return
+        fun stop() {
+            Session.editing = false
+            hideKeyboard()
+            updateButtons(); updateStatus(); buildTabs()
+            onSelectionChanged(sheetView.anchorR, sheetView.anchorC, sheetView.range)
+        }
+        if (doc.modified) {
+            AlertDialog.Builder(this).setTitle("Stop editing")
+                .setMessage("Save the changes now?")
+                .setPositiveButton("Save") { _, _ -> stop(); save() }
+                .setNeutralButton("Not now") { _, _ -> stop() }
+                .setNegativeButton("Cancel", null).show()
+        } else stop()
+    }
+
+    private fun commitInput(moveDown: Boolean) {
+        if (!Session.editing) { toast("Press Start Editing first"); return }
+        val r = sheetView.anchorR; val c = sheetView.anchorC
+        val text = input.text.toString()
+        if (text == doc.sheets[Session.sheet].info(r, c).input) {
+            if (moveDown) sheetView.select(r + 1, c).also { sheetView.reveal(r + 1, c) }
+            return
+        }
+        try {
+            doc.setInput(Session.sheet, r, c, text, prefs.recalculate)
+        } catch (e: FormulaException) {
+            Ui.message(this, "Formula not understood", "${e.message}\n\nThe cell was not changed.")
+            return
+        } catch (e: Exception) {
+            Ui.message(this, "Could not change the cell", e.message ?: e.toString())
+            return
+        }
+        sheetView.contentChanged()
+        updateStatus()
+        if (moveDown) { sheetView.select(r + 1, c); sheetView.reveal(r + 1, c) }
+        else onSelectionChanged(r, c, sheetView.range)
+    }
+
+    private fun format(change: StyleChange) {
+        try {
+            doc.format(Session.sheet, sheetView.range, change)
+        } catch (e: IllegalArgumentException) {
+            Ui.message(this, "Too many cells", e.message ?: ""); return
+        }
+        sheetView.contentChanged()
+        updateStatus()
+    }
+
+    /** Font button: everything about how the selected cells look. */
+    private fun fontMenu() {
+        val look = doc.styles.look(doc.sheets[Session.sheet].cellStyleName(sheetView.anchorR, sheetView.anchorC))
+        val items = listOf(
+            "Font name  (${look.fontName ?: "default"})",
+            "Size  (${look.fontSizePt?.let { if (it % 1f == 0f) it.toInt().toString() else it.toString() } ?: "10"} pt)",
+            if (look.bold) "Bold: ON → turn off" else "Bold",
+            if (look.italic) "Italic: ON → turn off" else "Italic",
+            "Text color",
+            "Background color",
+            "Cell borders",
+        )
+        Ui.choose(this, "Font", items) { i ->
+            when (i) {
+                0 -> Ui.choose(this, "Font name", Prefs.FONTS) { format(StyleChange.FontName(Prefs.FONTS[it])) }
+                1 -> Ui.choose(this, "Size", Prefs.SIZES.map { "${it.toInt()} pt" }) { format(StyleChange.FontSize(Prefs.SIZES[it])) }
+                2 -> format(StyleChange.Bold(!look.bold))
+                3 -> format(StyleChange.Italic(!look.italic))
+                4 -> Ui.pickColor(this, "Text color", "Automatic (black)") { format(StyleChange.TextColor(it)) }
+                5 -> Ui.pickColor(this, "Background color", "No background") { format(StyleChange.Background(it)) }
+                else -> Ui.choose(this, "Cell borders", listOf("Thin black", "Thin gray", "No borders")) { b ->
+                    format(StyleChange.Borders(b != 2, if (b == 1) 0x808080 else 0x000000))
+                }
+            }
+        }
+    }
+
+    /** Insert row / Insert column: as many as are selected, before or after; or delete them. */
+    private fun insertMenu(rows: Boolean) {
+        val rg = sheetView.range
+        val n = if (rows) rg.rows else rg.cols
+        val what = if (rows) (if (n == 1) "row" else "$n rows") else (if (n == 1) "column" else "$n columns")
+        val first = if (rows) "row ${rg.r1 + 1}" else "column ${CellRef.colName(rg.c1)}"
+        val last = if (rows) "row ${rg.r2 + 1}" else "column ${CellRef.colName(rg.c2)}"
+        val which = if (rows) (if (n == 1) "row ${rg.r1 + 1}" else "rows ${rg.r1 + 1}–${rg.r2 + 1}")
+        else (if (n == 1) "column ${CellRef.colName(rg.c1)}" else "columns ${CellRef.colName(rg.c1)}–${CellRef.colName(rg.c2)}")
+        val items = if (rows) listOf("Insert $what above $first", "Insert $what below $last", "Delete $which")
+        else listOf("Insert $what left of $first", "Insert $what right of $last", "Delete $which")
+        Ui.choose(this, if (rows) "Rows" else "Columns", items) { i ->
+            val recalc = prefs.recalculate
+            val at = when (i) {
+                0 -> if (rows) rg.r1 else rg.c1
+                1 -> if (rows) rg.r2 + 1 else rg.c2 + 1
+                else -> if (rows) rg.r1 else rg.c1
+            }
+            try {
+                when {
+                    i == 2 && rows -> doc.deleteRows(Session.sheet, at, n, recalc)
+                    i == 2 -> doc.deleteColumns(Session.sheet, at, n, recalc)
+                    rows -> doc.insertRows(Session.sheet, at, n, recalc)
+                    else -> doc.insertColumns(Session.sheet, at, n, recalc)
+                }
+            } catch (e: Exception) {
+                Ui.message(this, "Could not change the sheet", e.message ?: e.toString()); return@choose
+            }
+            sheetView.refresh()
+            if (i == 2) {
+                sheetView.select(if (rows) rg.r1 else rg.r1, if (rows) rg.c1 else rg.c1)
+                toast("Deleted $which (Undo brings it back)")
+            } else {
+                val newRange = if (rows) CellRange(at, rg.c1, at + n - 1, rg.c2) else CellRange(rg.r1, at, rg.r2, at + n - 1)
+                sheetView.setRange(newRange.r1, newRange.c1, newRange)
+                toast("Inserted $what")
+            }
+            updateStatus()
+        }
+    }
+
+    private fun undo() {
+        val what = doc.undo()
+        if (what == null) { toast("Nothing to undo"); return }
+        if (Session.sheet >= doc.sheets.size) Session.sheet = doc.sheets.size - 1
+        sheetView.replaceSheet(doc.sheets[Session.sheet])   // the sheets were rebuilt
+        sheetView.setRange(sheetView.anchorR, sheetView.anchorC, sheetView.range)
+        buildTabs()
+        updateStatus()
+        toast("Undone: $what")
+    }
+
+    private fun formulaMenu() {
+        val groups = FunctionList.groups
+        Ui.choose(this, "Formula", listOf("Recalculate now") + groups.map { it.first }) { i ->
+            if (i == 0) {
+                val n = doc.recalculate()
+                sheetView.contentChanged(); updateStatus()
+                toast("Recalculated: $n cell(s) changed")
+                return@choose
+            }
+            val (group, fns) = groups[i - 1]
+            Ui.choose(this, group, fns.map { it.second }) { k -> insertFunction(fns[k].first) }
+        }
+    }
+
+    private fun insertFunction(name: String) {
+        val t = input.text
+        val pos = if (input.hasFocus()) input.selectionStart.coerceAtLeast(0) else t.length
+        val insert = (if (t.isEmpty()) "=" else "") + "$name()"
+        t.insert(pos, insert)
+        focusInput()
+        input.setSelection(pos + insert.length - 1) // cursor between the brackets
+    }
+
+    private fun toggleSelect() {
+        sheetView.selectMode = !sheetView.selectMode
+        updateButtons(); updateStatus()
+        if (sheetView.selectMode) toast("Select ON: tap first corner, then far corner (or drag one finger). Two fingers move the sheet.")
+    }
+
+    private fun addSheet() {
+        var n = doc.sheets.size + 1
+        while (doc.sheetIndex("Sheet$n") >= 0) n++
+        Session.sheet = doc.addSheet("Sheet$n")
+        showDocument()
+    }
+
+    // ------------------------------------------------------------------ copy / paste
+
+    private fun copy() {
+        val s = doc.sheets[Session.sheet]
+        val rg = sheetView.range
+        if (rg.rows.toLong() * rg.cols > 50_000) { Ui.message(this, "Too many cells", "Copy at most 50 000 cells at a time."); return }
+        val cells = (rg.r1..rg.r2).map { r -> (rg.c1..rg.c2).map { c -> s.info(r, c).let { Session.ClipCell(it.input, it.formula, s.cellStyleName(r, c)) } } }
+        val tsv = (rg.r1..rg.r2).joinToString("\n") { r -> (rg.c1..rg.c2).joinToString("\t") { c -> s.shown(r, c).first.replace('\n', ' ').replace('\t', ' ') } }
+        Session.clip = Session.Clip(doc, rg.r1, rg.c1, cells)
+        Session.lastCopiedText = tsv
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("cells", tsv))
+        toast("Copied ${rg.rows * rg.cols} cell(s)")
+    }
+
+    private fun paste() {
+        val r0 = sheetView.anchorR; val c0 = sheetView.anchorC
+        val sys = (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+            ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        val clip = Session.clip
+        var count = 0
+        try { doc.batch("Paste") {
+            if (clip != null && (sys == null || sys == Session.lastCopiedText)) {
+                val dr = r0 - clip.r0; val dc = c0 - clip.c0
+                for ((i, row) in clip.cells.withIndex()) for ((j, cell) in row.withIndex()) {
+                    val text = cell.formula?.let { runCatching { Syntax.shift(it, dr, dc) }.getOrDefault(it) } ?: cell.input
+                    doc.setInput(Session.sheet, r0 + i, c0 + j, text, false)
+                    if (clip.doc === doc) doc.setStyleName(Session.sheet, r0 + i, c0 + j, cell.styleName)
+                    count++
+                }
+            } else if (sys != null) {
+                for ((i, line) in sys.trimEnd('\n', '\r').split(Regex("\r?\n")).withIndex()) for ((j, v) in line.split('\t').withIndex()) {
+                    doc.setInput(Session.sheet, r0 + i, c0 + j, v, false)
+                    count++
+                }
+            } else { toast("Nothing to paste"); return@batch }
+            if (prefs.recalculate) doc.recalculate()
+        } } catch (e: Exception) {
+            Ui.message(this, "Paste stopped", (e.message ?: e.toString()) + "\n\n$count cell(s) were pasted before this.")
+        }
+        if (count == 0) return
+        sheetView.contentChanged()
+        onSelectionChanged(sheetView.anchorR, sheetView.anchorC, sheetView.range)
+        updateStatus()
+        toast("Pasted $count cell(s)")
+    }
+
+    // ------------------------------------------------------------------ files
+
+    private fun openMenu() {
+        val items = listOf("File explorer", "Recent (last ${Prefs.MAX_RECENT})", "New ods", "New odt")
+        Ui.choose(this, "Open", items, Ui.Kind.YELLOW_RED) { i ->
+            when (i) {
+                0 -> confirmDiscard { pickFile() }
+                1 -> recentMenu()
+                2 -> confirmDiscard { newSpreadsheet() }
+                3 -> Ui.message(this, "New odt", "Text documents (.odt) come in the next version. This first version edits spreadsheets (.ods).")
+            }
+        }
+    }
+
+    private fun recentMenu() {
+        val list = prefs.recent()
+        if (list.isEmpty()) { Ui.message(this, "Recent", "No files opened yet."); return }
+        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+        Ui.choose(this, "Recent", list.map { "${it.name}\n${fmt.format(java.util.Date(it.time))}" }, Ui.Kind.NAVY_VIOLET) { i ->
+            confirmDiscard { openUri(list[i].uri, persist = false) }
+        }
+    }
+
+    private fun newSpreadsheet() {
+        Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
+        Session.uri = null
+        Session.name = "New spreadsheet.ods"
+        Session.sheet = 0
+        Session.editing = true
+        showDocument()
+        toast("New spreadsheet: editing is on. Use Save As to name it.")
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            // some file managers call .ods "octet-stream"; the file is checked when read
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(OdsDocument.MIME_ODS, "application/octet-stream", "application/zip"))
+        }
+        startActivityForResult(i, REQ_OPEN)
+    }
+
+    private fun saveAs() {
+        val base = Session.name.ifBlank { "Spreadsheet.ods" }.let { if (it.endsWith(".ods", true)) it else "$it.ods" }
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = OdsDocument.MIME_ODS
+            putExtra(Intent.EXTRA_TITLE, base)
+        }
+        startActivityForResult(i, REQ_SAVE_AS)
+    }
+
+    @Deprecated("plain startActivityForResult keeps this simple")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != Activity.RESULT_OK) return
+        when (requestCode) {
+            REQ_OPEN -> openUri(uri, persist = true)
+            REQ_SAVE_AS -> {
+                keepPermission(uri)
+                writeTo(uri, displayName(uri) ?: "Spreadsheet.ods")
+            }
+        }
+    }
+
+    private fun keepPermission(uri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }.onFailure {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')
+
+    private fun openUri(uri: Uri, persist: Boolean) {
+        if (persist) keepPermission(uri)
+        busy = true
+        status.text = "Opening…"
+        io.execute {
+            val result = runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("The file could not be read")
+                OdsDocument.load(bytes)
+            }
+            runOnUiThread {
+                busy = false
+                result.onSuccess { d ->
+                    val name = displayName(uri) ?: "Spreadsheet.ods"
+                    Session.doc = d; Session.uri = uri; Session.name = name; Session.sheet = 0
+                    Session.editing = false
+                    sheetView.selectMode = false
+                    prefs.addRecent(uri, name)
+                    showDocument()
+                }.onFailure { e ->
+                    updateStatus()
+                    val msg = when (e) {
+                        is OdsFormatException -> e.message ?: "Not an .ods file"
+                        is SecurityException -> "This app may no longer open this file. Open it again with File explorer."
+                        is java.io.FileNotFoundException -> "The file is not there any more (moved or deleted)."
+                        else -> e.message ?: e.toString()
+                    }
+                    AlertDialog.Builder(this).setTitle("Could not open").setMessage(msg)
+                        .setPositiveButton("OK", null)
+                        .setNeutralButton("Remove from Recent") { _, _ -> prefs.removeRecent(uri) }
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun save() {
+        val uri = Session.uri
+        if (uri == null) { saveAs(); return }
+        writeTo(uri, Session.name)
+    }
+
+    private fun writeTo(uri: Uri, name: String, after: (() -> Unit)? = null) {
+        hideKeyboard()
+        busy = true
+        status.text = "Saving…"
+        val d = doc
+        val bytes = try { d.save() } catch (e: Exception) {
+            busy = false; updateStatus()
+            Ui.message(this, "Could not save", e.message ?: e.toString()); return
+        }
+        io.execute {
+            val r = runCatching {
+                val out = runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+                    ?: contentResolver.openOutputStream(uri, "w")
+                    ?: throw IllegalStateException("The file could not be opened for writing")
+                out.use { it.write(bytes) }
+            }
+            runOnUiThread {
+                busy = false
+                r.onSuccess {
+                    Session.uri = uri; Session.name = name
+                    prefs.addRecent(uri, name)
+                    updateStatus()
+                    toast("Saved $name")
+                    after?.invoke()
+                }.onFailure { e ->
+                    d.markModified()
+                    updateStatus()
+                    AlertDialog.Builder(this).setTitle("Could not save")
+                        .setMessage("${e.message ?: e}\n\nThis can happen with files opened from another app. Use Save As to pick a place.")
+                        .setPositiveButton("Save As") { _, _ -> saveAs() }
+                        .setNegativeButton("Cancel", null).show()
+                }
+            }
+        }
+    }
+
+    /** Runs [then] after asking about unsaved changes. */
+    private fun confirmDiscard(exiting: Boolean = false, then: () -> Unit) {
+        val d = Session.doc
+        if (d == null || !d.modified) { then(); return }
+        AlertDialog.Builder(this).setTitle(if (exiting) "Exit" else "Unsaved changes")
+            .setMessage("${Session.name} has changes that are not saved.")
+            .setPositiveButton("Save") { _, _ ->
+                val uri = Session.uri
+                if (uri == null) { saveAs(); toast("Save it first, then try again") } else writeTo(uri, Session.name, then)
+            }
+            .setNeutralButton("Don't save") { _, _ -> then() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    @Deprecated("Back asks like Exit does")
+    override fun onBackPressed() {
+        if (sheetView.selectMode) { toggleSelect(); return }
+        confirmDiscard(exiting = true) { Session.doc = null; finishAndRemoveTask() }
+    }
+
+    companion object {
+        private const val REQ_OPEN = 1
+        private const val REQ_SAVE_AS = 2
+    }
+}
