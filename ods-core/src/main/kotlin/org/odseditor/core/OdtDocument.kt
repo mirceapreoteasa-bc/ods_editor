@@ -49,6 +49,15 @@ data class TextRun(
     companion object { const val OBJ = '￼' }
 }
 
+/** Where a paragraph sits in a table: grid row and column of its cell (0-based). */
+class TableCellInfo(val table: org.w3c.dom.Element, val row: Int, val col: Int)
+
+/** One cell of a table's grid, for drawing it. */
+data class TableCellBox(val row: Int, val col: Int, val rowSpan: Int, val colSpan: Int, val background: Int?)
+
+/** A table's grid: size, relative column widths, and its cells (covered positions left out). */
+class TableShape(val rows: Int, val cols: Int, val widths: List<Float>, val cells: List<TableCellBox>)
+
 /** One paragraph or heading of the document, wherever it sits (body, list, table cell). */
 class OdtParagraph internal constructor(
     val el: Element,
@@ -58,6 +67,8 @@ class OdtParagraph internal constructor(
     val listMark: String?,
     /** "Table1 B2" for text in a table cell, else null. */
     val place: String?,
+    /** The table cells it is in, outermost first (more than one for a table inside a table). */
+    val cells: List<TableCellInfo> = emptyList(),
 ) {
     val headingLevel: Int
         get() = if (el.isA(Ns.TEXT, "h")) (el.getAttributeNS(Ns.TEXT, "outline-level").toIntOrNull() ?: 1).coerceIn(1, 10) else 0
@@ -148,7 +159,7 @@ class OdtDocument private constructor(
 
     private fun refresh() {
         val out = ArrayList<OdtParagraph>()
-        collect(textBody, out, 0, null, null)
+        collect(textBody, out, 0, null, null, emptyList())
         paragraphs = out
     }
 
@@ -159,18 +170,18 @@ class OdtDocument private constructor(
         "bibliography", "object-index", "table-index", "user-index",
     )
 
-    private fun collect(container: Element, out: MutableList<OdtParagraph>, listLevel: Int, listStyle: String?, place: String?) {
+    private fun collect(container: Element, out: MutableList<OdtParagraph>, listLevel: Int, listStyle: String?, place: String?, cells: List<TableCellInfo>) {
         for (c in Xml.children(container)) {
             when {
-                c.isA(Ns.TEXT, "p") || c.isA(Ns.TEXT, "h") -> out.add(OdtParagraph(c, 0, null, place))
-                c.isA(Ns.TEXT, "list") -> collectList(c, out, listLevel + 1, listStyle, place)
-                c.isA(Ns.TABLE, "table") -> collectTable(c, out, c.getAttributeNS(Ns.TABLE, "name").ifEmpty { "Table" }, intArrayOf(0))
-                c.namespaceURI == Ns.TEXT && c.localName in containers -> collect(c, out, listLevel, listStyle, place)
+                c.isA(Ns.TEXT, "p") || c.isA(Ns.TEXT, "h") -> out.add(OdtParagraph(c, 0, null, place, cells))
+                c.isA(Ns.TEXT, "list") -> collectList(c, out, listLevel + 1, listStyle, place, cells)
+                c.isA(Ns.TABLE, "table") -> collectTable(c, out, c.getAttributeNS(Ns.TABLE, "name").ifEmpty { "Table" }, intArrayOf(0), cells)
+                c.namespaceURI == Ns.TEXT && c.localName in containers -> collect(c, out, listLevel, listStyle, place, cells)
             }
         }
     }
 
-    private fun collectList(list: Element, out: MutableList<OdtParagraph>, level: Int, outerStyle: String?, place: String?) {
+    private fun collectList(list: Element, out: MutableList<OdtParagraph>, level: Int, outerStyle: String?, place: String?, cells: List<TableCellInfo>) {
         val styleName = list.attr(Ns.TEXT, "style-name") ?: outerStyle
         var number = 0
         for (item in Xml.children(list)) {
@@ -183,29 +194,30 @@ class OdtDocument private constructor(
                 when {
                     c.isA(Ns.TEXT, "p") || c.isA(Ns.TEXT, "h") -> {
                         val mark = if (first && !header) listMark(styleName ?: paraListStyle(c), level, number) else ""
-                        out.add(OdtParagraph(c, level, mark, place))
+                        out.add(OdtParagraph(c, level, mark, place, cells))
                         first = false
                     }
-                    c.isA(Ns.TEXT, "list") -> collectList(c, out, level + 1, styleName, place)
+                    c.isA(Ns.TEXT, "list") -> collectList(c, out, level + 1, styleName, place, cells)
                 }
             }
         }
     }
 
-    private fun collectTable(table: Element, out: MutableList<OdtParagraph>, name: String, row: IntArray) {
+    private fun collectTable(table: Element, out: MutableList<OdtParagraph>, name: String, row: IntArray, outer: List<TableCellInfo>) {
         for (c in Xml.children(table)) {
             when {
                 c.isA(Ns.TABLE, "table-row") -> {
                     var col = 0
                     for (cell in Xml.children(c)) {
                         val repeat = (cell.attr(Ns.TABLE, "number-columns-repeated")?.toIntOrNull() ?: 1).coerceIn(1, 1024)
-                        if (cell.isA(Ns.TABLE, "table-cell")) collect(cell, out, 0, null, "$name ${CellRef.name(row[0], col)}")
+                        if (cell.isA(Ns.TABLE, "table-cell"))
+                            collect(cell, out, 0, null, "$name ${CellRef.name(row[0], col)}", outer + TableCellInfo(table, row[0], col))
                         if (cell.isA(Ns.TABLE, "table-cell") || cell.isA(Ns.TABLE, "covered-table-cell")) col += repeat
                     }
-                    row[0]++
+                    row[0] += (c.attr(Ns.TABLE, "number-rows-repeated")?.toIntOrNull() ?: 1).coerceIn(1, 1000)
                 }
                 c.isA(Ns.TABLE, "table-header-rows") || c.isA(Ns.TABLE, "table-rows") || c.isA(Ns.TABLE, "table-row-group") ->
-                    collectTable(c, out, name, row)
+                    collectTable(c, out, name, row, outer)
             }
         }
     }
@@ -743,7 +755,7 @@ class OdtDocument private constructor(
             item.appendChild(el)
             parent.parentNode.insertBefore(item, parent.nextSibling)
         } else parent.insertBefore(el, p.el.nextSibling)
-        val fresh = OdtParagraph(el, p.listLevel, p.listMark?.let { "" }, p.place)
+        val fresh = OdtParagraph(el, p.listLevel, p.listMark?.let { "" }, p.place, p.cells)
         writeRuns(fresh, runs)
         touch()
         refresh()
@@ -982,6 +994,31 @@ class OdtDocument private constructor(
         val g = Grid(tableOf(cell) ?: return null, expand = false)
         for ((i, line) in g.slots.withIndex()) for ((j, s) in line.withIndex()) if (s.el === cell) return i to j
         return null
+    }
+
+    /** Rows, columns, relative column widths and cells of [table], for drawing it as a grid. */
+    fun tableShape(table: Element): TableShape {
+        val g = Grid(table, expand = false)
+        val cells = ArrayList<TableCellBox>()
+        for ((i, line) in g.slots.withIndex()) for ((j, s) in line.withIndex()) {
+            if (!s.el.isA(Ns.TABLE, "table-cell") || s.originRow != i || s.originCol != j) continue
+            val bg = s.el.attr(Ns.TABLE, "style-name")?.let { findStyle(it, "table-cell") }
+                ?.let { Xml.child(it, Ns.STYLE, "table-cell-properties") }?.attr(Ns.FO, "background-color")?.let { StyleBook.parseColor(it) }
+            cells.add(TableCellBox(i, j, span(s.el, "number-rows-spanned"), span(s.el, "number-columns-spanned"), bg))
+        }
+        val widths = ArrayList<Float>()
+        for (col in g.columns()) {
+            val props = col.attr(Ns.TABLE, "style-name")?.let { findStyle(it, "table-column") }?.let { Xml.child(it, Ns.STYLE, "table-column-properties") }
+            val w = props?.attr(Ns.STYLE, "rel-column-width")?.trimEnd('*')?.toFloatOrNull()
+                ?: props?.attr(Ns.STYLE, "column-width")?.let { StyleBook.lengthCm(it)?.toFloat()?.times(1000) }
+                ?: 0f
+            repeat((col.attr(Ns.TABLE, "number-columns-repeated")?.toIntOrNull() ?: 1).coerceIn(1, 1000)) { widths.add(w) }
+        }
+        val n = g.width
+        val known = widths.take(n).filter { it > 0f }
+        val avg = if (known.isEmpty()) 1f else known.average().toFloat()
+        val out = (0 until n).map { widths.getOrNull(it)?.takeIf { w -> w > 0f } ?: avg }
+        return TableShape(g.rows.size, n, out, cells)
     }
 
     /** "row 2 of 3, column 1 of 2" for the Insert menu, or null outside tables. */

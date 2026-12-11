@@ -30,6 +30,7 @@ Two modules:
 - `app` — Android UI, XML layout + Kotlin views, package `org.odseditor.app`,
   minSdk 26 / targetSdk 35, one APK for all phones. `SheetView` draws the grid; `TextPane`
   shows a text document as one view per paragraph and swaps in an edit box for the tapped one.
+  Table paragraphs go into the cell boxes of a `TableGridView` (shape from `OdtDocument.tableShape`).
   In text mode Insert row / Insert column / Formula become **Paragraph** / **Insert** / **Find**.
 
 ## Build & test
@@ -65,7 +66,7 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 17:33 (3.6 MB), copies
-  `ods_editor-debug-20261210-1733.apk`. Adds table rows/columns for .odt. Installed on the Armor 30 Pro
-  (17:35). Also on the BV5200 Pro (17:35, PIN-locked, not looked at).
+- `release/ods_editor-debug.apk`: 2026-12-10 17:42 (3.6 MB), copies
+  `ods_editor-debug-20261210-1742.apk`. .odt tables drawn as grids. Installed on the Armor 30 Pro
+  (17:47). The BV5200 Pro has the 17:33 build.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.

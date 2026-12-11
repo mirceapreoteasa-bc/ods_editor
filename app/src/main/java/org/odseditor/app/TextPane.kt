@@ -138,9 +138,26 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         val pad = (14 * density).toInt()
         box.setPadding(pad, (10 * density).toInt(), pad, (40 * density).toInt())
         var lastPlace: String? = null
+        val grids = HashMap<org.w3c.dom.Element, TableGridView>()
+        val pageWidth = (if (scroll.width > 0) scroll.width else a.resources.displayMetrics.widthPixels) - 2 * pad
         for ((i, p) in doc.paragraphs.withIndex()) {
             val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-            if (p.place != null) {
+            // text in a table goes into its cell of the table's grid
+            val outer = p.cells.firstOrNull()
+            val parent: ViewGroup = if (outer == null) box else {
+                val grid = grids.getOrPut(outer.table) {
+                    TableGridView(a, doc.tableShape(outer.table), density * zoom).also { g ->
+                        g.fallbackWidth = pageWidth
+                        val side = android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = true; addView(g) }
+                        box.addView(side, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = (6 * density).toInt(); bottomMargin = (6 * density).toInt()
+                        })
+                    }
+                }
+                grid.cell(outer.row, outer.col) ?: box
+            }
+            // a table inside a table cell is shown as its cells' text with "Table2 B1" labels
+            if (p.cells.size > 1) {
                 root.setBackgroundColor(0xFFEEF2F7.toInt())
                 val cell = p.place
                 if (cell != lastPlace) root.addView(TextView(a).apply {
@@ -162,12 +179,18 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
             val tv = display(p, i)
             row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             root.addView(row)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            if (p.place != null) lp.leftMargin = (4 * density).toInt()
-            box.addView(root, lp)
+            parent.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             holders.add(Holder(p, root, row, tv))
         }
         paintSelection()
+    }
+
+    /** How far down the page [v] is (it may sit inside a table cell). */
+    private fun topInPage(v: View): Int {
+        var y = 0
+        var c: View? = v
+        while (c != null && c !== box) { y += c.top; c = c.parent as? View }
+        return y
     }
 
     private fun styleView(tv: TextView, p: OdtParagraph) {
@@ -672,7 +695,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
                     tv.setText(sp, TextView.BufferType.SPANNABLE)
                 }
                 val v = holders[i].root
-                scroll.post { scroll.smoothScrollTo(0, (v.top - scroll.height / 3).coerceAtLeast(0)) }
+                scroll.post { scroll.smoothScrollTo(0, (topInPage(v) - scroll.height / 3).coerceAtLeast(0)) }
                 return true
             }
         }

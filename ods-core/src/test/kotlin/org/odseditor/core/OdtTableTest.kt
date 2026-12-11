@@ -11,9 +11,9 @@ import java.util.zip.ZipOutputStream
 class OdtTableTest {
     private val ns = "xmlns:office=\"${Ns.OFFICE}\" xmlns:style=\"${Ns.STYLE}\" xmlns:text=\"${Ns.TEXT}\" xmlns:table=\"${Ns.TABLE}\" xmlns:fo=\"${Ns.FO}\""
 
-    private fun doc(table: String): OdtDocument {
+    private fun doc(table: String, autoStyles: String = ""): OdtDocument {
         val content = """<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content $ns><office:body><office:text><text:p>before</text:p>$table<text:p>after</text:p></office:text></office:body></office:document-content>"""
+<office:document-content $ns>$autoStyles<office:body><office:text><text:p>before</text:p>$table<text:p>after</text:p></office:text></office:body></office:document-content>"""
         val out = ByteArrayOutputStream()
         ZipOutputStream(out).use { z ->
             z.putNextEntry(ZipEntry("mimetype")); z.write(OdfPackage.MIME_ODT.toByteArray()); z.closeEntry()
@@ -128,5 +128,26 @@ class OdtTableTest {
         val after = xml(d)
         assertEquals(4, Regex("<table:table-column").findAll(after).count())
         assertEquals(4, Regex("<table:table-cell").findAll(after).count())
+    }
+
+    @Test
+    fun shapeForDrawing() {
+        val t = "<table:table table:name=\"M\"><table:table-column table:style-name=\"M.A\"/><table:table-column table:number-columns-repeated=\"2\"/>" +
+            merged.substringAfter("<table:table-column table:number-columns-repeated=\"3\"/>")
+        val styles = "<office:automatic-styles><style:style style:name=\"M.A\" style:family=\"table-column\"><style:table-column-properties style:rel-column-width=\"2000*\"/></style:style>" +
+            "<style:style style:name=\"c\" style:family=\"table-cell\"><style:table-cell-properties fo:background-color=\"#ffff00\"/></style:style></office:automatic-styles>"
+        val d = doc(t, styles)
+        val tall = at(d, "tall")
+        assertEquals(1, tall.cells.size)
+        assertEquals(1, tall.cells[0].row); assertEquals(0, tall.cells[0].col)
+        assertEquals(2, at(d, "c3").cells[0].row); assertEquals(2, at(d, "c3").cells[0].col)
+        val shape = d.tableShape(tall.cells[0].table)
+        assertEquals(3, shape.rows); assertEquals(3, shape.cols)
+        assertEquals(listOf("0,0 1x2", "0,2 1x1", "1,0 2x1", "1,1 1x1", "1,2 1x1", "2,1 1x1", "2,2 1x1"),
+            shape.cells.map { "${it.row},${it.col} ${it.rowSpan}x${it.colSpan}" })
+        assertEquals(0xFFFF00, shape.cells.first { it.row == 0 && it.col == 2 }.background)
+        assertEquals(null, shape.cells.first { it.row == 0 && it.col == 0 }.background)
+        assertEquals(2000f, shape.widths[0])          // from the column style
+        assertEquals(listOf(2000f, 2000f), shape.widths.drop(1)) // unknown widths take the average
     }
 }
