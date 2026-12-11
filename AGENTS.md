@@ -65,5 +65,5 @@ two-finger scroll must be tried on a real phone.
 ## Latest Build
 - `release/ods_editor-debug.apk`: 2026-12-10 17:23 (3.6 MB), copies
   `ods_editor-debug-20261210-1723.apk`. .odt editing + safer Back. Installed on the Armor 30 Pro (17:24;
-  user checked: Back steps work; on 17:13 Backspace-join and pinch zoom on .odt). The BV5200 Pro has 14:46.
+  user checked: Back steps work; on 17:13 Backspace-join and pinch zoom on .odt). Also on the BV5200 Pro (17:27, PIN-locked, not looked at).
 - Notes on what works: `docs/NOTES-2026-12-10.md`.
