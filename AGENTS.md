@@ -66,7 +66,7 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 17:42 (3.6 MB), copies
-  `ods_editor-debug-20261210-1742.apk`. .odt tables drawn as grids. Installed on the Armor 30 Pro
-  (17:47). Also on the BV5200 Pro (17:48, PIN-locked, not looked at).
+- `release/ods_editor-debug.apk`: 2026-12-10 17:52 (3.6 MB), copies
+  `ods_editor-debug-20261210-1752.apk`. Adds New table for .odt. Installed on the Armor 30 Pro
+  (17:52). The BV5200 Pro has the 17:42 build.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.

@@ -64,6 +64,13 @@ class LibreOfficeOdtTableTest {
         d.setRuns(c, listOf(TextRun("Height", d.paragraphLook(c))))
         File("$path.table.odt").writeBytes(d.save())
 
+        // a new 3 x 4 table after "Last line.", filled in
+        val n = OdtDocument.load(File(path).readBytes())
+        val first = n.insertTable(n.paragraphs.first { n.text(it) == "Last line." }, rows = 3, cols = 4)
+        val cells = n.paragraphs.filter { it.cells.firstOrNull()?.table === first.cells[0].table }
+        cells.forEachIndexed { i, p -> n.setRuns(p, listOf(TextRun("r${i / 4 + 1}c${i % 4 + 1}", n.paragraphLook(p)))) }
+        File("$path.newtable.odt").writeBytes(n.save())
+
         val merged = System.getenv("ODT_MERGED") ?: return
         val m = OdtDocument.load(File(merged).readBytes())
         val row = m.insertTableRow(m.paragraphs.first { m.text(it) == "b2" }, below = true)!!   // inside "tall"

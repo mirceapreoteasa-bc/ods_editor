@@ -813,7 +813,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private fun textInsertMenu() {
         val table = pane.tableInfo()
-        val base = listOf("New paragraph below", "Line break (same paragraph)", "Today's date", "Date and time")
+        val base = listOf("New paragraph below", "New table…", "Line break (same paragraph)", "Today's date", "Date and time")
         // in a table cell: rows and columns too (deleting them sits here, like for sheets)
         val tableItems = if (table == null) emptyList() else listOf(
             "Table: row above", "Table: row below", "Table: column left", "Table: column right",
@@ -833,15 +833,46 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             }
             when (pick - tableItems.size) {
                 0 -> needParagraph { pane.newParagraphBelow() }
-                1 -> if (!pane.insertText("\n", asLineBreak = true)) toast("Tap in a paragraph first")
+                1 -> needParagraph { newTableDialog() }
+                2 -> if (!pane.insertText("\n", asLineBreak = true)) toast("Tap in a paragraph first")
                 else -> {
-                    val fmt = if (pick - tableItems.size == 2) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
+                    val fmt = if (pick - tableItems.size == 3) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
                     val s = java.text.SimpleDateFormat(fmt, java.util.Locale.ROOT).format(java.util.Date())
                     if (!pane.insertText(s)) toast("Tap in a paragraph first")
                 }
             }
             updateStatus()
         }
+    }
+
+    /** Rows and columns for a new table, then the table goes after the current paragraph. */
+    private fun newTableDialog() {
+        fun picker(max: Int, start: Int) = android.widget.NumberPicker(this).apply {
+            minValue = 1; maxValue = max; value = start; wrapSelectorWheel = false
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        }
+        val rows = picker(50, 3)
+        val cols = picker(10, 3)
+        fun column(label: String, p: android.widget.NumberPicker) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            addView(Ui.label(this@MainActivity, label, 16f).apply { gravity = android.view.Gravity.CENTER })
+            addView(p)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, Ui.dp(this@MainActivity, 8f).toInt(), 0, 0)
+            addView(column("Rows", rows), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(column("Columns", cols), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        AlertDialog.Builder(this).setTitle("New table").setView(box)
+            .setPositiveButton("Insert") { _, _ ->
+                val r = rows.value; val c = cols.value
+                pane.tableChange { Session.text!!.insertTable(it, r, c) }?.let { toast("Table $r × $c inserted (Undo takes it back)") }
+                updateStatus()
+            }
+            .setNegativeButton("Cancel", null).show()
     }
 
     private fun textCopy() {

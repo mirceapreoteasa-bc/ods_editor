@@ -1046,6 +1046,77 @@ class OdtDocument private constructor(
     private fun firstParagraph(cell: Element): Element? = Xml.descendants(cell, Ns.TEXT, "p").firstOrNull() ?: Xml.descendants(cell, Ns.TEXT, "h").firstOrNull()
 
     /**
+     * A new empty table of [rows] x [cols] after [p]. When [p] is in a list or a table, the new
+     * table goes after that list or table, not inside it. Every cell gets a thin black border.
+     * An empty paragraph follows the table when nothing would, so there is a place to type after
+     * it. Returns the first cell's paragraph.
+     */
+    fun insertTable(p: OdtParagraph, rows: Int, cols: Int): OdtParagraph = batch("Insert table") {
+        require(rows in 1..200 && cols in 1..30) { "Choose 1–200 rows and 1–30 columns" }
+        // climb out of lists and tables to the paragraph's place in the body (or a section)
+        var anchor: Element = p.el
+        while (true) {
+            val parent = anchor.parentNode as? Element ?: break
+            if (parent.isA(Ns.OFFICE, "text") || (parent.namespaceURI == Ns.TEXT && parent.localName in containers)) break
+            anchor = parent
+        }
+        val used = Xml.descendants(content, Ns.TABLE, "table").map { it.getAttributeNS(Ns.TABLE, "name") }.toSet()
+        var n = 1
+        while ("Table$n" in used) n++
+        val name = "Table$n"
+        val styleBase = freshName("TblW")
+        val auto = ensureContentAuto()
+        fun style(styleName: String, family: String, propsLocal: String, vararg props: Pair<Pair<String, String>, String>) {
+            val st = Xml.create(content, Ns.STYLE, "style")
+            Xml.setAttr(st, Ns.STYLE, "name", styleName)
+            Xml.setAttr(st, Ns.STYLE, "family", family)
+            val pr = Xml.create(content, Ns.STYLE, propsLocal)
+            for ((k, v) in props) Xml.setAttr(pr, k.first, k.second, v)
+            st.appendChild(pr)
+            auto.appendChild(st)
+        }
+        style(styleBase, "table", "table-properties", (Ns.STYLE to "width") to "17cm", (Ns.TABLE to "align") to "margins")
+        style("$styleBase.A", "table-column", "table-column-properties", (Ns.STYLE to "rel-column-width") to "1000*")
+        style("$styleBase.A1", "table-cell", "table-cell-properties", (Ns.FO to "padding") to "0.097cm", (Ns.FO to "border") to "0.5pt solid #000000")
+        stylesChanged()
+        val cellPara = listOf("Table_20_Contents").firstOrNull { findStyle(it, "paragraph") != null }
+
+        val table = Xml.create(content, Ns.TABLE, "table")
+        Xml.setAttr(table, Ns.TABLE, "name", name)
+        Xml.setAttr(table, Ns.TABLE, "style-name", styleBase)
+        val col = Xml.create(content, Ns.TABLE, "table-column")
+        Xml.setAttr(col, Ns.TABLE, "style-name", "$styleBase.A")
+        if (cols > 1) Xml.setAttr(col, Ns.TABLE, "number-columns-repeated", cols.toString())
+        table.appendChild(col)
+        var first: Element? = null
+        repeat(rows) {
+            val row = Xml.create(content, Ns.TABLE, "table-row")
+            repeat(cols) {
+                val cell = Xml.create(content, Ns.TABLE, "table-cell")
+                Xml.setAttr(cell, Ns.TABLE, "style-name", "$styleBase.A1")
+                Xml.setAttr(cell, Ns.OFFICE, "value-type", "string")
+                val para = Xml.create(content, Ns.TEXT, "p")
+                cellPara?.let { Xml.setAttr(para, Ns.TEXT, "style-name", it) }
+                cell.appendChild(para)
+                row.appendChild(cell)
+                if (first == null) first = para
+            }
+            table.appendChild(row)
+        }
+        val parent = anchor.parentNode
+        parent.insertBefore(table, anchor.nextSibling)
+        val after = table.nextSibling.let { n2 -> var x = n2; while (x != null && x !is Element) x = x.nextSibling; x as Element? }
+        if (after == null || !(after.isA(Ns.TEXT, "p") || after.isA(Ns.TEXT, "h"))) {
+            val para = Xml.create(content, Ns.TEXT, "p")
+            (if (p.headingLevel == 0 && p.cells.isEmpty() && p.listMark == null) nextStyleFor(p) else listOf("Text_20_body", "Standard").firstOrNull { findStyle(it, "paragraph") != null })
+                ?.let { Xml.setAttr(para, Ns.TEXT, "style-name", it) }
+            parent.insertBefore(para, table.nextSibling)
+        }
+        touch(); refresh()
+        paragraphOf(first!!)!!
+    }
+
+    /**
      * A new row above or below the row of [p]. Cells merged across the new row's place grow by
      * one row. Returns the new row's paragraph in [p]'s column, to put the cursor in.
      */

@@ -150,4 +150,36 @@ class OdtTableTest {
         assertEquals(2000f, shape.widths[0])          // from the column style
         assertEquals(listOf(2000f, 2000f), shape.widths.drop(1)) // unknown widths take the average
     }
+
+    @Test
+    fun newTableAfterAParagraph() {
+        val d = doc(simple)
+        val first = d.insertTable(at(d, "before"), rows = 2, cols = 3)
+        assertEquals("Table1 A1", first.place)
+        val shape = d.tableShape(first.cells[0].table)
+        assertEquals(2, shape.rows); assertEquals(3, shape.cols)
+        // order: before, the new table's 6 cells, an empty paragraph between the two tables, the old table
+        assertEquals(listOf("before", "", "", "", "", "", "", "", "a1"), d.paragraphs.take(9).map { d.text(it) })
+        assertTrue(d.paragraphs[7].cells.isEmpty())
+        d.setRuns(first, listOf(TextRun("x", d.paragraphLook(first))))
+        val back = OdtDocument.load(d.save())
+        assertEquals("Table1 A1", back.paragraphs[1].place)
+        assertEquals("x", back.text(back.paragraphs[1]))
+        assertEquals("Insert table", run { d.undo(); d.undo() })
+        assertEquals(listOf("before", "a1"), d.paragraphs.take(2).map { d.text(it) })
+    }
+
+    @Test
+    fun newTableFromInsideATableGoesAfterItWithAParagraphToTypeIn() {
+        val d = doc(simple)
+        val t = d.insertTable(at(d, "b2"), rows = 1, cols = 1)
+        val texts = d.paragraphs.map { (it.place?.substringBefore(' ') ?: "-") + ":" + d.text(it) }
+        // old table, new table, then the existing "after" paragraph (no extra one needed)
+        assertEquals(listOf("-:before", "T:a1", "T:b1", "T:a2", "T:b2", "Table1:", "-:after"), texts)
+        assertEquals(1, t.cells.size)
+        // at the very end of the document an empty paragraph is added after the table
+        val e = d.insertTable(at(d, "after"), rows = 1, cols = 2)
+        assertEquals(listOf("Table2:", "Table2:", "-:"), d.paragraphs.takeLast(3).map { (it.place?.substringBefore(' ') ?: "-") + ":" + d.text(it) })
+        assertEquals("Table2 A1", e.place)
+    }
 }
