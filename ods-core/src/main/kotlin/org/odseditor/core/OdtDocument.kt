@@ -898,6 +898,230 @@ class OdtDocument private constructor(
         }
     }
 
+    // ------------------------------------------------------------------ tables
+
+    /** One position of a table: the element there (a cell or a covered cell) and the cell it belongs to. */
+    private class Slot(val el: Element, val origin: Element, val originRow: Int, val originCol: Int)
+
+    /** A table laid out as rows x columns, repeats split so every position has its own element. */
+    private inner class Grid(val table: Element, expand: Boolean = true) {
+        val rows = ArrayList<Element>()
+        val slots = ArrayList<ArrayList<Slot>>()
+
+        init {
+            if (expand) expandRepeats()
+            collectRows(table)
+            // only reading: a repeated row or cell stands for several positions
+            if (!expand) {
+                val spread = ArrayList<Element>()
+                for (r in rows) repeat((r.attr(Ns.TABLE, "number-rows-repeated")?.toIntOrNull() ?: 1).coerceIn(1, 1000)) { spread.add(r) }
+                rows.clear(); rows.addAll(spread)
+            }
+            val owner = HashMap<Long, Slot>() // positions covered by a span -> the span's cell
+            for ((i, row) in rows.withIndex()) {
+                val line = ArrayList<Slot>()
+                var col = 0
+                for (c in Xml.children(row).flatMap { e -> List(if (expand) 1 else (e.attr(Ns.TABLE, "number-columns-repeated")?.toIntOrNull() ?: 1).coerceIn(1, 1000)) { e } }) {
+                    if (c.isA(Ns.TABLE, "table-cell")) {
+                        val slot = Slot(c, c, i, col)
+                        val rs = span(c, "number-rows-spanned"); val cs = span(c, "number-columns-spanned")
+                        for (r in i until i + rs) for (k in col until col + cs) if (r != i || k != col) owner[key(r, k)] = slot
+                        line.add(slot)
+                        col++
+                    } else if (c.isA(Ns.TABLE, "covered-table-cell")) {
+                        val o = owner[key(i, col)]
+                        line.add(if (o != null) Slot(c, o.origin, o.originRow, o.originCol) else Slot(c, c, i, col))
+                        col++
+                    }
+                }
+                slots.add(line)
+            }
+        }
+
+        private fun key(r: Int, c: Int) = r.toLong() shl 32 or c.toLong()
+
+        private fun collectRows(e: Element) {
+            for (c in Xml.children(e)) when {
+                c.isA(Ns.TABLE, "table-row") -> rows.add(c)
+                c.isA(Ns.TABLE, "table-header-rows") || c.isA(Ns.TABLE, "table-rows") || c.isA(Ns.TABLE, "table-row-group") -> collectRows(c)
+            }
+        }
+
+        private fun expandRepeats() {
+            fun split(el: Element, attr: String) {
+                val n = el.attr(Ns.TABLE, attr)?.toIntOrNull() ?: return
+                if (n > 1000) throw IllegalArgumentException("This table is too big to change on a phone")
+                el.removeAttributeNS(Ns.TABLE, attr)
+                repeat(n - 1) { el.parentNode.insertBefore(el.cloneNode(true), el.nextSibling) }
+            }
+            for (r in Xml.descendants(table, Ns.TABLE, "table-row").filter { tableOf(it) === table }) split(r, "number-rows-repeated")
+            for (name in listOf("table-cell", "covered-table-cell", "table-column"))
+                for (c in Xml.descendants(table, Ns.TABLE, name).filter { tableOf(it) === table }) split(c, "number-columns-repeated")
+        }
+
+        fun columns(): List<Element> = Xml.descendants(table, Ns.TABLE, "table-column").filter { tableOf(it) === table }
+
+        val width get() = slots.maxOfOrNull { it.size } ?: 0
+    }
+
+    private fun span(el: Element, attr: String) = (el.attr(Ns.TABLE, attr)?.toIntOrNull() ?: 1).coerceAtLeast(1)
+
+    private fun setSpan(el: Element, attr: String, n: Int) {
+        if (n <= 1) el.removeAttributeNS(Ns.TABLE, attr) else Xml.setAttr(el, Ns.TABLE, attr, n.toString())
+    }
+
+    private fun tableOf(el: Element): Element? {
+        var n = el.parentNode
+        while (n is Element) { if (n.isA(Ns.TABLE, "table")) return n; n = n.parentNode }
+        return null
+    }
+
+    /** Row and column (0-based) of the cell holding [p], or null outside tables. */
+    fun tablePosition(p: OdtParagraph): Pair<Int, Int>? {
+        val cell = cellOf(p.el) ?: return null
+        val g = Grid(tableOf(cell) ?: return null, expand = false)
+        for ((i, line) in g.slots.withIndex()) for ((j, s) in line.withIndex()) if (s.el === cell) return i to j
+        return null
+    }
+
+    /** "row 2 of 3, column 1 of 2" for the Insert menu, or null outside tables. */
+    fun tableInfo(p: OdtParagraph): String? {
+        val cell = cellOf(p.el) ?: return null
+        val g = Grid(tableOf(cell) ?: return null, expand = false)
+        val (r, c) = tablePosition(p) ?: return null
+        return "row ${r + 1} of ${g.rows.size}, column ${c + 1} of ${g.width}"
+    }
+
+    /** An empty cell looking like [template]: same cell style, a paragraph in its first paragraph's style. */
+    private fun freshCell(template: Element?): Element {
+        val cell = Xml.create(content, Ns.TABLE, "table-cell")
+        template?.attr(Ns.TABLE, "style-name")?.let { Xml.setAttr(cell, Ns.TABLE, "style-name", it) }
+        template?.attr(Ns.OFFICE, "value-type")?.let { if (it == "string") Xml.setAttr(cell, Ns.OFFICE, "value-type", it) }
+        val para = Xml.create(content, Ns.TEXT, "p")
+        val firstP = template?.let { t -> Xml.children(t).firstOrNull { it.isA(Ns.TEXT, "p") || it.isA(Ns.TEXT, "h") } }
+        firstP?.attr(Ns.TEXT, "style-name")?.let { Xml.setAttr(para, Ns.TEXT, "style-name", it) }
+        cell.appendChild(para)
+        return cell
+    }
+
+    private fun covered() = Xml.create(content, Ns.TABLE, "covered-table-cell")
+
+    private fun firstParagraph(cell: Element): Element? = Xml.descendants(cell, Ns.TEXT, "p").firstOrNull() ?: Xml.descendants(cell, Ns.TEXT, "h").firstOrNull()
+
+    /**
+     * A new row above or below the row of [p]. Cells merged across the new row's place grow by
+     * one row. Returns the new row's paragraph in [p]'s column, to put the cursor in.
+     */
+    fun insertTableRow(p: OdtParagraph, below: Boolean): OdtParagraph? = batch(if (below) "Insert row below" else "Insert row above") {
+        val cell = cellOf(p.el) ?: return@batch null
+        val g = Grid(tableOf(cell)!!)
+        val (r, c) = positionIn(g, cell)
+        val b = if (below) r + 1 else r            // the new row goes before grid row b
+        val refRow = g.rows[r]
+        val newRow = refRow.cloneNode(false) as Element
+        newRow.removeAttributeNS(Ns.TABLE, "number-rows-repeated")
+        val grown = HashSet<Element>()
+        var target: Element? = null
+        for (j in 0 until g.width) {
+            val above = if (b > 0) g.slots[b - 1].getOrNull(j) else null
+            val crossing = above != null && above.originRow + span(above.origin, "number-rows-spanned") - 1 >= b
+            if (crossing) {
+                if (grown.add(above!!.origin)) setSpan(above.origin, "number-rows-spanned", span(above.origin, "number-rows-spanned") + 1)
+                newRow.appendChild(covered())
+            } else {
+                val tpl = g.slots[r].getOrNull(j)?.origin
+                val fresh = freshCell(tpl)
+                newRow.appendChild(fresh)
+                if (j == c) target = fresh
+            }
+        }
+        if (below) refRow.parentNode.insertBefore(newRow, refRow.nextSibling) else refRow.parentNode.insertBefore(newRow, refRow)
+        touch(); refresh()
+        (target ?: Xml.children(newRow).firstOrNull { it.isA(Ns.TABLE, "table-cell") })?.let { firstParagraph(it) }?.let { paragraphOf(it) }
+    }
+
+    /**
+     * A new column left or right of [p]'s column. Cells merged across the new column's place grow
+     * by one column. Returns the new column's paragraph in [p]'s row.
+     */
+    fun insertTableColumn(p: OdtParagraph, right: Boolean): OdtParagraph? = batch(if (right) "Insert column right" else "Insert column left") {
+        val cell = cellOf(p.el) ?: return@batch null
+        val g = Grid(tableOf(cell)!!)
+        val (r, c) = positionIn(g, cell)
+        val x = if (right) c + 1 else c            // the new column goes before grid column x
+        val grown = HashSet<Element>()
+        var target: Element? = null
+        for ((i, line) in g.slots.withIndex()) {
+            val row = g.rows[i]
+            val left = if (x > 0) line.getOrNull(x - 1) else null
+            val crossing = left != null && left.originCol + span(left.origin, "number-columns-spanned") - 1 >= x
+            val newEl = if (crossing) {
+                if (grown.add(left!!.origin)) setSpan(left.origin, "number-columns-spanned", span(left.origin, "number-columns-spanned") + 1)
+                covered()
+            } else freshCell((line.getOrNull(if (right) x - 1 else x) ?: line.lastOrNull())?.origin).also { if (i == r) target = it }
+            row.insertBefore(newEl, line.getOrNull(x)?.el)
+        }
+        // the column's width and look, copied from its neighbour
+        val cols = g.columns()
+        cols.getOrNull(c)?.let { ref ->
+            val copy = ref.cloneNode(false) as Element
+            ref.parentNode.insertBefore(copy, if (right) ref.nextSibling else ref)
+        }
+        touch(); refresh()
+        target?.let { firstParagraph(it) }?.let { paragraphOf(it) }
+    }
+
+    /** Deletes the row of [p]. Merged cells reaching into it get one row shorter. False for the last row. */
+    fun deleteTableRow(p: OdtParagraph): Boolean {
+        val cell = cellOf(p.el) ?: return false
+        if (Grid(tableOf(cell)!!, expand = false).rows.size <= 1) return false
+        batch("Delete row") {
+            val g = Grid(tableOf(cell)!!)
+            val (r, _) = positionIn(g, cell)
+            val shrunk = HashSet<Element>()
+            for ((j, s) in g.slots[r].withIndex()) {
+                val rs = span(s.origin, "number-rows-spanned")
+                if (rs <= 1 || !shrunk.add(s.origin)) continue
+                setSpan(s.origin, "number-rows-spanned", rs - 1)
+                if (s.originRow == r && s.originCol == j) {
+                    // the merged cell starts here: it moves down into the next row
+                    val below = g.slots.getOrNull(r + 1)?.getOrNull(j)
+                    if (below != null) below.el.parentNode.replaceChild(s.origin, below.el)
+                }
+            }
+            g.rows[r].parentNode.removeChild(g.rows[r])
+            touch(); refresh()
+        }
+        return true
+    }
+
+    /** Deletes the column of [p]. Merged cells reaching into it get one column narrower. False for the last column. */
+    fun deleteTableColumn(p: OdtParagraph): Boolean {
+        val cell = cellOf(p.el) ?: return false
+        if (Grid(tableOf(cell)!!, expand = false).width <= 1) return false
+        batch("Delete column") {
+            val g = Grid(tableOf(cell)!!)
+            val (_, c) = positionIn(g, cell)
+            val shrunk = HashSet<Element>()
+            for (line in g.slots) {
+                val s = line.getOrNull(c) ?: continue
+                val cs = span(s.origin, "number-columns-spanned")
+                if (cs <= 1) { s.el.parentNode.removeChild(s.el); continue }
+                // a merged cell: drop its last covered position in this row, it gets narrower
+                line.getOrNull(s.originCol + cs - 1)?.let { it.el.parentNode.removeChild(it.el) }
+                if (shrunk.add(s.origin)) setSpan(s.origin, "number-columns-spanned", cs - 1)
+            }
+            g.columns().getOrNull(c)?.let { it.parentNode.removeChild(it) }
+            touch(); refresh()
+        }
+        return true
+    }
+
+    private fun positionIn(g: Grid, cell: Element): Pair<Int, Int> {
+        for ((i, line) in g.slots.withIndex()) for ((j, s) in line.withIndex()) if (s.el === cell) return i to j
+        throw IllegalStateException("cell not found in its table")
+    }
+
     init {
         textBody
         refresh()

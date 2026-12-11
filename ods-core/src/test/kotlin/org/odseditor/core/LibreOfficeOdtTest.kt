@@ -50,3 +50,27 @@ class LibreOfficeOdtTest {
         assertEquals(false, d.modified)
     }
 }
+
+class LibreOfficeOdtTableTest {
+    /** ODT_SAMPLE: the sample with a 2 x 2 table; ODT_MERGED: a LibreOffice file with merged cells. */
+    @Test
+    fun tablesInRealFiles() {
+        val path = System.getenv("ODT_SAMPLE")
+        assumeTrue(path != null && File(path).exists())
+        val d = OdtDocument.load(File(path!!).readBytes())
+        val r = d.insertTableRow(d.paragraphs.first { d.text(it) == "Species" }, below = true)!!
+        d.setRuns(r, listOf(TextRun("Cw", d.paragraphLook(r))))
+        val c = d.insertTableColumn(d.paragraphs.first { d.text(it) == "Count" }, right = true)!!
+        d.setRuns(c, listOf(TextRun("Height", d.paragraphLook(c))))
+        File("$path.table.odt").writeBytes(d.save())
+
+        val merged = System.getenv("ODT_MERGED") ?: return
+        val m = OdtDocument.load(File(merged).readBytes())
+        val row = m.insertTableRow(m.paragraphs.first { m.text(it) == "b2" }, below = true)!!   // inside "tall"
+        m.setRuns(row, listOf(TextRun("new", m.paragraphLook(row))))
+        val col = m.insertTableColumn(m.paragraphs.first { m.text(it) == "b2" }, right = false)!! // inside "wide"
+        m.setRuns(col, listOf(TextRun("ins", m.paragraphLook(col))))
+        assertTrue(m.deleteTableColumn(m.paragraphs.first { m.text(it) == "c1" }))
+        File("$merged.table.odt").writeBytes(m.save())
+    }
+}

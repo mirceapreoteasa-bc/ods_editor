@@ -812,13 +812,30 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     }
 
     private fun textInsertMenu() {
-        val items = listOf("New paragraph below", "Line break (same paragraph)", "Today's date", "Date and time")
-        Ui.choose(this, "Insert", items) { i ->
-            when (i) {
+        val table = pane.tableInfo()
+        val base = listOf("New paragraph below", "Line break (same paragraph)", "Today's date", "Date and time")
+        // in a table cell: rows and columns too (deleting them sits here, like for sheets)
+        val tableItems = if (table == null) emptyList() else listOf(
+            "Table: row above", "Table: row below", "Table: column left", "Table: column right",
+            "Table: delete this row", "Table: delete this column",
+        )
+        Ui.choose(this, if (table == null) "Insert" else "Insert  (table $table)", tableItems + base) { pick ->
+            val d = Session.text!!
+            if (pick < tableItems.size) {
+                when (pick) {
+                    0, 1 -> pane.tableChange { d.insertTableRow(it, below = pick == 1) }?.let { toast("Row inserted") }
+                    2, 3 -> pane.tableChange { d.insertTableColumn(it, right = pick == 3) }?.let { toast("Column inserted") }
+                    4 -> pane.tableChange { d.deleteTableRow(it) }.let { toast(if (it == true) "Row deleted (Undo brings it back)" else "A table keeps at least one row") }
+                    else -> pane.tableChange { d.deleteTableColumn(it) }.let { toast(if (it == true) "Column deleted (Undo brings it back)" else "A table keeps at least one column") }
+                }
+                updateStatus()
+                return@choose
+            }
+            when (pick - tableItems.size) {
                 0 -> needParagraph { pane.newParagraphBelow() }
                 1 -> if (!pane.insertText("\n", asLineBreak = true)) toast("Tap in a paragraph first")
                 else -> {
-                    val fmt = if (i == 2) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
+                    val fmt = if (pick - tableItems.size == 2) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
                     val s = java.text.SimpleDateFormat(fmt, java.util.Locale.ROOT).format(java.util.Date())
                     if (!pane.insertText(s)) toast("Tap in a paragraph first")
                 }

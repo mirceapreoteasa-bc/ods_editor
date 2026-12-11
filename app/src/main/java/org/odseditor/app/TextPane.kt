@@ -582,6 +582,27 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         refreshKeepingPlace(keep, i + 1, 0)
     }
 
+    /** "row 2 of 3, column 1 of 2" when the current paragraph is in a table cell, else null. */
+    fun tableInfo(): String? = currentParagraph()?.let { doc.tableInfo(it) }
+
+    /**
+     * A table change on the current cell. [op] returns the paragraph to put the cursor in
+     * (a new cell), true when done, or null / false when it could not be done.
+     */
+    fun tableChange(op: (OdtParagraph) -> Any?): Any? {
+        val p = currentParagraph() ?: return null
+        commit(); editor = null
+        val keep = scroll.scrollY
+        val result = try { op(doc.paragraphOf(p.el) ?: p) } catch (e: IllegalArgumentException) { host.toast(e.message ?: "Could not change the table"); null }
+        if (selectMode) toggleSelect()
+        render()
+        scroll.post { scroll.scrollTo(0, keep) }
+        val goTo = (result as? OdtParagraph) ?: doc.paragraphOf(p.el)
+        if (goTo != null && host.editing) doc.paragraphs.indexOfFirst { it.el === goTo.el }.takeIf { it >= 0 }?.let { openEditor(it, 0) }
+        host.documentChanged()
+        return result
+    }
+
     /** Puts text at the cursor of the edit box (Insert menu, Paste). New lines become new paragraphs. */
     fun insertText(s: String, asLineBreak: Boolean = false): Boolean {
         val ed = editor ?: return false

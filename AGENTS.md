@@ -24,7 +24,8 @@ Two modules:
     is a list of `TextRun`s (text + `TextLook` + the span style names it came from); pictures,
     fields, notes, bookmarks are one `\uFFFC` run each and are moved back untouched. New looks
     become automatic text styles `TW1`..., alignment `PW1`...; Heading/Title styles are added to
-    styles.xml only when missing. `Runs` = split / restyle / replace helpers. `OdfPackage` = zip
+    styles.xml only when missing. Table rows/columns work on a `Grid` of the table (repeats split
+    only when changing; merged cells grow / shrink). `Runs` = split / restyle / replace helpers. `OdfPackage` = zip
     read/write shared by both document kinds.
 - `app` — Android UI, XML layout + Kotlin views, package `org.odseditor.app`,
   minSdk 26 / targetSdk 35, one APK for all phones. `SheetView` draws the grid; `TextPane`
@@ -38,6 +39,7 @@ Two modules:
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ODS_SAMPLE=/path/x.ods ODS_SAMPLE_OUT=/path/y.ods ./gradlew :ods-core:test   # real LibreOffice file test
 ODT_SAMPLE=/path/x.odt ODT_SAMPLE_OUT=/path/y.odt ./gradlew :ods-core:test   # same for text documents
+ODT_MERGED=/path/m.odt ...   # also edits a table with merged cells, writes m.odt.table.odt
 ```
 
 Check saved files with LibreOffice: `soffice --headless --convert-to csv y.ods`.
@@ -63,7 +65,7 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 17:23 (3.6 MB), copies
-  `ods_editor-debug-20261210-1723.apk`. .odt editing + safer Back. Installed on the Armor 30 Pro (17:24;
-  user checked: Back steps work; on 17:13 Backspace-join and pinch zoom on .odt). Also on the BV5200 Pro (17:27, PIN-locked, not looked at).
+- `release/ods_editor-debug.apk`: 2026-12-10 17:33 (3.6 MB), copies
+  `ods_editor-debug-20261210-1733.apk`. Adds table rows/columns for .odt. Installed on the Armor 30 Pro
+  (17:35). The BV5200 Pro has the 17:23 build.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.
