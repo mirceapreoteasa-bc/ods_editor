@@ -22,6 +22,9 @@ data class TextLook(
 
 enum class ParaAlign { START, CENTER, END, JUSTIFY }
 
+/** What the Paragraph menu can make of paragraphs: bullet list, numbered list, or no list. */
+enum class ListKind(val label: String) { BULLET("Bullets"), NUMBER("Numbering"), NONE("No list") }
+
 /** The paragraph kinds offered by the Paragraph button. */
 enum class ParaKind(val label: String, val styleName: String, val level: Int) {
     NORMAL("Normal", "Standard", 0),
@@ -48,6 +51,9 @@ data class TextRun(
     val isObject get() = objectId >= 0
     companion object { const val OBJ = '￼' }
 }
+
+/** A picture in the document: the image file's bytes and its size on the page (null = unknown). */
+class OdtPicture(val bytes: ByteArray, val widthCm: Double?, val heightCm: Double?)
 
 /** Where a paragraph sits in a table: grid row and column of its cell (0-based). */
 class TableCellInfo(val table: org.w3c.dom.Element, val row: Int, val col: Int)
@@ -90,10 +96,12 @@ class OdtDocument private constructor(
 
     fun markModified() { modified = true }
 
-    private var version = 0L
+    /** Goes up with every change (also Undo / Redo); the app uses it to see whether anything changed. */
+    var version = 0L
+        private set
     private var stylesTouched = false
 
-    private fun touch() { modified = true; version++ }
+    private fun touch() { modified = true; version++; if (!restoring) redoStack.clear() }
 
     // ------------------------------------------------------------------ undo
 
@@ -103,6 +111,13 @@ class OdtDocument private constructor(
     private var batchDepth = 0
 
     val undoLabel: String? get() = undoStack.lastOrNull { it.version != version }?.label
+
+    /** Steps taken back by Undo, newest last; any new change forgets them. */
+    private val redoStack = ArrayDeque<Snapshot>()
+    private var restoring = false
+
+    /** What Redo would bring back, or null. */
+    val redoLabel: String? get() = redoStack.lastOrNull()?.label
 
     private fun checkpoint(label: String) {
         if (batchDepth > 0) return
@@ -124,17 +139,31 @@ class OdtDocument private constructor(
         while (true) {
             val top = undoStack.removeLastOrNull() ?: return null
             if (top.version == version) continue
-            val fresh = Xml.parse(unpack(top.content), "undo copy")
-            content.replaceChild(content.importNode(fresh.documentElement, true), content.documentElement)
-            // styles.xml only ever gains styles; older steps may still use them, so it is kept as is
-            parts.clear()
-            spanSignatures.clear(); spanSignaturesBuilt = false
-            paraSignatures.clear(); paraSignaturesBuilt = false
-            stylesChanged()
-            touch()
-            refresh()
+            redoStack.addLast(Snapshot(top.label, version, pack(Xml.serialize(content)), null))
+            restore(top.content)
             return top.label
         }
+    }
+
+    /** Brings back the last change Undo took back; its name, or null. */
+    fun redo(): String? {
+        val top = redoStack.removeLastOrNull() ?: return null
+        undoStack.addLast(Snapshot(top.label, version, pack(Xml.serialize(content)), null))
+        restore(top.content)
+        return top.label
+    }
+
+    private fun restore(packed: ByteArray) {
+        val fresh = Xml.parse(unpack(packed), "undo copy")
+        content.replaceChild(content.importNode(fresh.documentElement, true), content.documentElement)
+        // styles.xml only ever gains styles; older steps may still use them, so it is kept as is
+        parts.clear()
+        spanSignatures.clear(); spanSignaturesBuilt = false
+        paraSignatures.clear(); paraSignaturesBuilt = false
+        stylesChanged()
+        restoring = true
+        try { touch() } finally { restoring = false }
+        refresh()
     }
 
     private fun pack(b: ByteArray): ByteArray {
@@ -277,6 +306,190 @@ class OdtDocument private constructor(
             for (e in Xml.children(container)) if (e.isA(Ns.TEXT, "list-style") && e.getAttributeNS(Ns.STYLE, "name") == name) return e
         }
         return null
+    }
+
+    // ------------------------------------------------------------------ making lists
+
+    /**
+     * Makes [ps] bullet or numbered list items, or takes them out of their lists ([ListKind.NONE]).
+     * A paragraph already in a list changes the look of its whole list. New items join a list of
+     * the same kind right before them, so a list grows instead of starting again at 1.
+     */
+    fun setList(ps: List<OdtParagraph>, kind: ListKind) = batch(kind.label) {
+        val els = ps.map { it.el }
+        if (kind == ListKind.NONE) {
+            for (el in els) while (itemOf(el) != null) outdent(itemStartingAt(el))
+        } else {
+            val style = ensureListStyle(kind)
+            val loose = ArrayList<Element>()
+            for (el in els) {
+                val top = topList(el)
+                if (top != null) Xml.setAttr(top, Ns.TEXT, "style-name", style) else loose.add(el)
+            }
+            for (el in loose) {
+                val before = previousElement(el)
+                val list = if (before != null && before.isA(Ns.TEXT, "list") && before.getAttributeNS(Ns.TEXT, "style-name") == style) before
+                else Xml.create(content, Ns.TEXT, "list").also {
+                    Xml.setAttr(it, Ns.TEXT, "style-name", style)
+                    el.parentNode.insertBefore(it, el)
+                }
+                val item = Xml.create(content, Ns.TEXT, "list-item")
+                list.appendChild(item)
+                item.appendChild(el)    // moves the paragraph into the item
+                // a list of the same kind right after joins this one (numbering goes on)
+                var next = list.nextSibling
+                while (next != null && next !is Element) next = next.nextSibling
+                if (next is Element && next.isA(Ns.TEXT, "list") && next.getAttributeNS(Ns.TEXT, "style-name") == style) {
+                    while (next.firstChild != null) list.appendChild(next.firstChild)
+                    next.parentNode.removeChild(next)
+                }
+            }
+        }
+        touch()
+        refresh()
+    }
+
+    /**
+     * One level deeper ([deeper]) or less deep. Less deep from the first level takes the paragraph
+     * out of the list. Deeper needs an item above at the same level; false when none could move.
+     */
+    fun changeListLevel(ps: List<OdtParagraph>, deeper: Boolean): Boolean = batch(if (deeper) "List level deeper" else "List level less deep") {
+        var moved = false
+        for (el in ps.map { it.el }) {
+            if (itemOf(el) == null) continue
+            val item = itemStartingAt(el)
+            if (deeper) {
+                val prev = previousElement(item)?.takeIf { it.isA(Ns.TEXT, "list-item") } ?: continue
+                val last = Xml.children(prev).lastOrNull()
+                val nested = if (last != null && last.isA(Ns.TEXT, "list")) last else Xml.create(content, Ns.TEXT, "list").also { prev.appendChild(it) }
+                nested.appendChild(item)
+            } else outdent(item)
+            moved = true
+        }
+        if (moved) { touch(); refresh() }
+        moved
+    }
+
+    /** Bullets, numbering or none, for the Paragraph menu. */
+    fun listKind(p: OdtParagraph): ListKind {
+        if (p.listMark == null) return ListKind.NONE
+        var n: Node? = p.el.parentNode
+        var name: String? = null
+        while (n is Element && (n.isA(Ns.TEXT, "list") || n.isA(Ns.TEXT, "list-item"))) {
+            if (n.isA(Ns.TEXT, "list")) n.attr(Ns.TEXT, "style-name")?.let { name = it }
+            n = n.parentNode
+        }
+        val ls = (name ?: paraListStyle(p.el))?.let { findListStyle(it) } ?: return ListKind.BULLET
+        val lvl = Xml.children(ls).firstOrNull { it.getAttributeNS(Ns.TEXT, "level") == p.listLevel.coerceAtLeast(1).toString() }
+        return if (lvl?.localName == "list-level-style-number" && lvl.attr(Ns.STYLE, "num-format")?.isNotEmpty() != false) ListKind.NUMBER else ListKind.BULLET
+    }
+
+    private fun previousElement(el: Element): Element? {
+        var n = el.previousSibling
+        while (n != null && n !is Element) n = n.previousSibling
+        return n as Element?
+    }
+
+    /** The list item holding paragraph [el], or null outside lists. */
+    private fun itemOf(el: Element): Element? = (el.parentNode as? Element)?.takeIf { it.isA(Ns.TEXT, "list-item") || it.isA(Ns.TEXT, "list-header") }
+
+    /** The outermost list around [el], or null. */
+    private fun topList(el: Element): Element? {
+        var top: Element? = null
+        var n: Node? = el.parentNode
+        if (!(n is Element && (n.isA(Ns.TEXT, "list-item") || n.isA(Ns.TEXT, "list-header")))) return null
+        while (n is Element && (n.isA(Ns.TEXT, "list") || n.isA(Ns.TEXT, "list-item") || n.isA(Ns.TEXT, "list-header"))) {
+            if (n.isA(Ns.TEXT, "list")) top = n
+            n = n.parentNode
+        }
+        return top
+    }
+
+    /** The item that starts with [el]: when [el] is not first in its item, it and what follows get an item of their own. */
+    private fun itemStartingAt(el: Element): Element {
+        val item = itemOf(el)!!
+        if (Xml.children(item).first() === el) return item
+        val fresh = Xml.create(content, Ns.TEXT, "list-item")
+        var n: Node? = el
+        while (n != null) { val next = n.nextSibling; fresh.appendChild(n); n = next }
+        item.parentNode.insertBefore(fresh, item.nextSibling)
+        return fresh
+    }
+
+    /** The items after [item] go into a list of their own right after its list; that list, or null. */
+    private fun splitListAfter(item: Element): Element? {
+        val list = item.parentNode as Element
+        if (generateSequence(item.nextSibling) { it.nextSibling }.none { it is Element }) return null
+        val rest = Xml.create(content, Ns.TEXT, "list")
+        list.attr(Ns.TEXT, "style-name")?.let { Xml.setAttr(rest, Ns.TEXT, "style-name", it) }
+        var n = item.nextSibling
+        while (n != null) { val next = n.nextSibling; rest.appendChild(n); n = next }
+        list.parentNode.insertBefore(rest, list.nextSibling)
+        return rest
+    }
+
+    /** One level less deep; from the first level the item's paragraphs leave the list. */
+    private fun outdent(item: Element) {
+        val list = item.parentNode as Element
+        val parentItem = (list.parentNode as? Element)?.takeIf { it.isA(Ns.TEXT, "list-item") || it.isA(Ns.TEXT, "list-header") }
+        if (parentItem != null) {
+            // the items after it stay under it, one level deeper than it, as before
+            val rest = splitListAfter(item)
+            list.removeChild(item)
+            if (rest != null) { rest.removeAttributeNS(Ns.TEXT, "style-name"); item.appendChild(rest) }
+            parentItem.parentNode.insertBefore(item, parentItem.nextSibling)
+            if (Xml.children(list).isEmpty()) parentItem.removeChild(list)
+            return
+        }
+        val container = list.parentNode
+        val rest = splitListAfter(item)
+        if (rest != null) Xml.setAttr(rest, Ns.TEXT, "continue-numbering", "true")
+        list.removeChild(item)
+        val at = list.nextSibling
+        var nestedHolder: Element? = null
+        for (k in Xml.children(item)) {
+            if (k.isA(Ns.TEXT, "list")) (nestedHolder ?: Xml.create(content, Ns.TEXT, "list-item").also { nestedHolder = it }).appendChild(k)
+            else container.insertBefore(k, at)
+        }
+        nestedHolder?.let { h ->
+            val target = rest ?: Xml.create(content, Ns.TEXT, "list").also { l ->
+                list.attr(Ns.TEXT, "style-name")?.let { Xml.setAttr(l, Ns.TEXT, "style-name", it) }
+                container.insertBefore(l, at)
+            }
+            target.insertBefore(h, target.firstChild)
+        }
+        if (Xml.children(list).isEmpty()) container.removeChild(list)
+    }
+
+    /** Our list style for [kind] (10 levels), made in content.xml the first time. */
+    private fun ensureListStyle(kind: ListKind): String {
+        val name = if (kind == ListKind.NUMBER) "LW_Number" else "LW_Bullet"
+        if (findListStyle(name) != null) return name
+        val ls = Xml.create(content, Ns.TEXT, "list-style")
+        Xml.setAttr(ls, Ns.STYLE, "name", name)
+        val bullets = listOf("•", "◦", "▪")
+        for (level in 1..10) {
+            val lvl = Xml.create(content, Ns.TEXT, if (kind == ListKind.NUMBER) "list-level-style-number" else "list-level-style-bullet")
+            Xml.setAttr(lvl, Ns.TEXT, "level", level.toString())
+            if (kind == ListKind.NUMBER) {
+                Xml.setAttr(lvl, Ns.STYLE, "num-suffix", ".")
+                Xml.setAttr(lvl, Ns.STYLE, "num-format", "1")
+            } else Xml.setAttr(lvl, Ns.TEXT, "bullet-char", bullets[(level - 1) % bullets.size])
+            val props = Xml.create(content, Ns.STYLE, "list-level-properties")
+            Xml.setAttr(props, Ns.TEXT, "list-level-position-and-space-mode", "label-alignment")
+            val align = Xml.create(content, Ns.STYLE, "list-level-label-alignment")
+            val left = "%.3fcm".format(java.util.Locale.ROOT, 0.635 * level)
+            Xml.setAttr(align, Ns.TEXT, "label-followed-by", "listtab")
+            Xml.setAttr(align, Ns.TEXT, "list-tab-stop-position", left)
+            Xml.setAttr(align, Ns.FO, "text-indent", "-0.635cm")
+            Xml.setAttr(align, Ns.FO, "margin-left", left)
+            props.appendChild(align)
+            lvl.appendChild(props)
+            ls.appendChild(lvl)
+        }
+        ensureContentAuto().appendChild(ls)
+        stylesChanged()
+        return name
     }
 
     // ------------------------------------------------------------------ styles
@@ -521,6 +734,80 @@ class OdtDocument private constructor(
             el.namespaceURI == DRAW -> if (Xml.descendants(el, DRAW, "image").isNotEmpty()) "[picture]" else "[drawing]"
             else -> Xml.paragraphText(el).replace('\n', ' ').ifEmpty { "[…]" }
         }
+    }
+
+    // ------------------------------------------------------------------ pictures
+
+    /** The picture behind an object run, or null when it is not a picture (or its file is missing). */
+    fun picture(objectId: Int): OdtPicture? {
+        val el = parts[objectId] ?: return null
+        val frame = if (el.isA(DRAW, "frame")) el else Xml.descendants(el, DRAW, "frame").firstOrNull() ?: return null
+        val img = Xml.descendants(frame, DRAW, "image").firstOrNull() ?: return null
+        val href = img.attr(XLINK, "href")?.removePrefix("./")
+        val bytes = href?.let { entries[it] }
+            ?: Xml.child(img, Ns.OFFICE, "binary-data")?.textContent?.let { runCatching { java.util.Base64.getMimeDecoder().decode(it.trim()) }.getOrNull() }
+            ?: return null
+        val w = frame.attr(Ns.SVG, "width")?.let { StyleBook.lengthCm(it) }
+        val h = frame.attr(Ns.SVG, "height")?.let { StyleBook.lengthCm(it) }
+        return OdtPicture(bytes, w, h)
+    }
+
+    /**
+     * A new paragraph after [p] holding a picture: [bytes] of an image file ([mime], e.g.
+     * image/jpeg), shown [widthCm] x [heightCm] in the line, centred. Returns that paragraph.
+     */
+    fun insertPicture(p: OdtParagraph, bytes: ByteArray, mime: String, widthCm: Double, heightCm: Double): OdtParagraph = batch("Insert picture") {
+        val ext = when (mime) { "image/png" -> "png"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "jpg" }
+        var n = 1
+        while ("Pictures/picW$n.$ext" in entries) n++
+        val path = "Pictures/picW$n.$ext"
+        entries[path] = bytes
+        addToManifest(path, mime)
+
+        val used = Xml.descendants(content, DRAW, "frame").map { it.getAttributeNS(DRAW, "name") }.toSet()
+        var k = 1
+        while ("Picture $k" in used) k++
+        val frame = Xml.create(content, DRAW, "frame")
+        Xml.setAttr(frame, DRAW, "name", "Picture $k")
+        Xml.setAttr(frame, Ns.TEXT, "anchor-type", "as-char")
+        Xml.setAttr(frame, Ns.SVG, "width", "%.3fcm".format(java.util.Locale.ROOT, widthCm))
+        Xml.setAttr(frame, Ns.SVG, "height", "%.3fcm".format(java.util.Locale.ROOT, heightCm))
+        Xml.setAttr(frame, DRAW, "z-index", "0")
+        val img = Xml.create(content, DRAW, "image")
+        Xml.setAttr(img, XLINK, "href", path)
+        Xml.setAttr(img, XLINK, "type", "simple")
+        Xml.setAttr(img, XLINK, "show", "embed")
+        Xml.setAttr(img, XLINK, "actuate", "onLoad")
+        Xml.setAttr(img, DRAW, "mime-type", mime)
+        frame.appendChild(img)
+
+        // a list item would put a bullet before the picture: it goes after the list
+        val after = if (p.listMark != null) {
+            var top: Element = p.el
+            while ((top.parentNode as? Element)?.let { it.isA(Ns.TEXT, "list") || it.isA(Ns.TEXT, "list-item") } == true) top = top.parentNode as Element
+            val para = Xml.create(content, Ns.TEXT, "p")
+            listOf("Text_20_body", "Standard").firstOrNull { findStyle(it, "paragraph") != null }?.let { Xml.setAttr(para, Ns.TEXT, "style-name", it) }
+            top.parentNode.insertBefore(para, top.nextSibling)
+            touch(); refresh()
+            paragraphOf(para)!!
+        } else insertAfter(p, emptyList())
+        after.el.appendChild(frame)
+        touch(); refresh()
+        val placed = paragraphOf(after.el)!!
+        setAlign(placed, ParaAlign.CENTER)
+        paragraphOf(after.el)!!
+    }
+
+    private fun addToManifest(path: String, mime: String) {
+        val bytes = entries["META-INF/manifest.xml"] ?: return
+        val m = Xml.parse(bytes, "manifest.xml")
+        val ns = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+        val root = m.documentElement
+        val entry = m.createElementNS(ns, (root.prefix?.let { "$it:" } ?: "") + "file-entry")
+        entry.setAttributeNS(ns, (root.prefix?.let { "$it:" } ?: "") + "full-path", path)
+        entry.setAttributeNS(ns, (root.prefix?.let { "$it:" } ?: "") + "media-type", mime)
+        root.appendChild(entry)
+        entries["META-INF/manifest.xml"] = Xml.serialize(m)
     }
 
     // ------------------------------------------------------------------ writing text
@@ -1237,8 +1524,8 @@ class OdtDocument private constructor(
 
     // ------------------------------------------------------------------ saving
 
-    /** The package as .odt bytes. Clears [modified]. */
-    fun save(): ByteArray {
+    /** The package as .odt bytes. Clears [modified], unless [markSaved] is false (a recovery copy). */
+    fun save(markSaved: Boolean = true): ByteArray {
         val bytes = OdfPackage.write(entries, MIME_ODT) { name ->
             when (name) {
                 "content.xml" -> Xml.serialize(content)
@@ -1246,7 +1533,7 @@ class OdtDocument private constructor(
                 else -> null
             }
         }
-        modified = false
+        if (markSaved) modified = false
         return bytes
     }
 

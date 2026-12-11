@@ -29,6 +29,7 @@ import org.odseditor.core.OdsFormatException
 import org.odseditor.core.OdtDocument
 import org.odseditor.core.ParaAlign
 import org.odseditor.core.ParaKind
+import org.odseditor.core.ListKind
 import org.odseditor.core.StyleChange
 import org.odseditor.core.formula.FormulaException
 import org.odseditor.core.formula.FunctionList
@@ -56,6 +57,7 @@ object Session {
 class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private lateinit var prefs: Prefs
+    private lateinit var recovery: Recovery
     private lateinit var sheetView: SheetView
     private lateinit var input: EditText
     private lateinit var cellName: TextView
@@ -73,6 +75,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         setContentView(R.layout.activity_main)
         Ui.keepClearOfBars(this)
         prefs = Prefs(this)
+        recovery = Recovery(this)
         sheetView = findViewById(R.id.sheet)
         input = findViewById(R.id.input)
         cellName = findViewById(R.id.cellName)
@@ -88,13 +91,93 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 commitInput(moveDown = true); true
             } else false
         }
-        if (Session.doc == null && Session.text == null) {
+        val freshStart = Session.doc == null && Session.text == null
+        if (freshStart) {
             Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
             Session.uri = null
             Session.name = "New spreadsheet.ods"
         }
         showDocument(keepSelection = savedInstanceState != null)
-        handleViewIntent(intent)
+        // the app was closed with unsaved changes: offer them back before anything else
+        val kept = if (freshStart) recovery.info() else null
+        if (kept != null) offerRecovery(kept) { handleViewIntent(intent) } else handleViewIntent(intent)
+    }
+
+    // ------------------------------------------------------------------ recovery copy
+
+    private val autosave = android.os.Handler(android.os.Looper.getMainLooper())
+    private var keptVersion = -1L
+    private var keptDoc: Any? = null
+    private val autosaveTick = object : Runnable {
+        override fun run() {
+            keepRecoveryCopy()
+            autosave.postDelayed(this, 60_000)
+        }
+    }
+
+    /** Writes the recovery copy when there are unsaved changes it does not have yet; removes it when there are none. */
+    private fun keepRecoveryCopy() {
+        if (busy) return
+        if (textMode) pane.commit()
+        val d: Any = Session.text ?: Session.doc ?: return
+        val version = Session.text?.version ?: Session.doc!!.version
+        if (!modifiedNow) {
+            if (keptDoc != null || keptVersion != -1L) { keptDoc = null; keptVersion = -1L }
+            io.execute { recovery.clear() }
+            return
+        }
+        if (d === keptDoc && version == keptVersion) return
+        val bytes = runCatching { Session.text?.save(markSaved = false) ?: Session.doc!!.save(markSaved = false) }.getOrNull() ?: return
+        keptDoc = d; keptVersion = version
+        val uri = Session.uri; val name = Session.name; val kind = if (textMode) "odt" else "ods"; val sheet = Session.sheet
+        io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet) } }
+    }
+
+    /** The document was saved or closed: the recovery copy is not needed. */
+    private fun dropRecoveryCopy() {
+        keptDoc = null; keptVersion = -1L
+        io.execute { recovery.clear() }
+    }
+
+    private fun offerRecovery(info: Recovery.Info, then: () -> Unit) {
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(info.time))
+        AlertDialog.Builder(this).setTitle("Unsaved changes found")
+            .setMessage("ods_editor was closed while ${info.name} had changes that were not saved.\n\nKept copy from $time.")
+            .setCancelable(false)
+            .setPositiveButton("Recover") { _, _ ->
+                val r = runCatching {
+                    val bytes = recovery.bytes()
+                    if (info.kind == "odt") OdtDocument.load(bytes) else OdsDocument.load(bytes)
+                }
+                r.onSuccess { d ->
+                    if (d is OdtDocument) { Session.text = d; Session.doc = null; d.markModified() }
+                    else { Session.doc = d as OdsDocument; Session.text = null; d.markModified() }
+                    Session.uri = info.uri; Session.name = info.name; Session.sheet = info.sheet
+                    Session.editing = true
+                    showDocument()
+                    toast("Recovered. Save it to keep the changes in the file.")
+                }.onFailure { e -> Ui.message(this, "Could not recover", e.message ?: e.toString()) }
+                then()
+            }
+            .setNegativeButton("Discard") { _, _ ->
+                AlertDialog.Builder(this).setTitle("Discard the changes?")
+                    .setMessage("The unsaved changes to ${info.name} will be gone.")
+                    .setPositiveButton("Discard") { _, _ -> dropRecoveryCopy(); then() }
+                    .setNegativeButton("Back") { _, _ -> offerRecovery(info, then) }
+                    .setCancelable(false).show()
+            }.show()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        autosave.removeCallbacks(autosaveTick)
+        autosave.postDelayed(autosaveTick, 60_000)
+    }
+
+    override fun onStop() {
+        autosave.removeCallbacks(autosaveTick)
+        keepRecoveryCopy()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -158,6 +241,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 // shrink the text to fit instead of breaking a word ("Formul-a")
                 b.maxLines = if (label.contains('\n')) 2 else 1
                 b.setAutoSizeTextTypeUniformWithConfiguration(8, if (label.contains('\n')) 13 else 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                // Redo has no place of its own: hold Undo
+                if (key == "Undo") b.setOnLongClickListener { if (!busy) needEditing { redo() }; true }
                 buttons[key] = b
                 line.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(m, m, m, m) })
             }
@@ -186,7 +271,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             "Save" -> save()
             "Save As" -> saveAs()
             "Settings" -> startActivity(Intent(this, SettingsActivity::class.java))
-            "Exit" -> confirmDiscard(exiting = true) { Session.doc = null; Session.text = null; finishAndRemoveTask() }
+            "Exit" -> confirmDiscard(exiting = true) { Session.doc = null; Session.text = null; dropRecoveryCopy(); finishAndRemoveTask() }
         }
     }
 
@@ -241,6 +326,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             }
             b.textSize = 13f
             b.setPadding(Ui.dp(this, 12f).toInt(), 0, Ui.dp(this, 12f).toInt(), 0)
+            b.setOnLongClickListener { if (!busy) sheetMenu(i); true }
             tabs.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h).apply { setMargins(m, m, m, m) })
         }
         if (Session.editing) {
@@ -390,6 +476,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             "Text color",
             "Background color",
             "Cell borders",
+            if (look.wrap) "Wrap text: ON → turn off" else "Wrap text (long text on several lines)",
         )
         Ui.choose(this, "Font", items) { i ->
             when (i) {
@@ -399,9 +486,90 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 3 -> format(StyleChange.Italic(!look.italic))
                 4 -> Ui.pickColor(this, "Text color", "Automatic (black)") { format(StyleChange.TextColor(it)) }
                 5 -> Ui.pickColor(this, "Background color", "No background") { format(StyleChange.Background(it)) }
-                else -> Ui.choose(this, "Cell borders", listOf("Thin black", "Thin gray", "No borders")) { b ->
+                6 -> Ui.choose(this, "Cell borders", listOf("Thin black", "Thin gray", "No borders")) { b ->
                     format(StyleChange.Borders(b != 2, if (b == 1) 0x808080 else 0x000000))
                 }
+                else -> wrapText(!look.wrap)
+            }
+        }
+    }
+
+    /** Wrap text on or off; rows grow so the wrapped lines show (one Undo step). */
+    private fun wrapText(on: Boolean) {
+        val rg = sheetView.range
+        try {
+            doc.batch(if (on) "Wrap text" else "No wrap") {
+                doc.format(Session.sheet, rg, StyleChange.Wrap(on))
+                if (on) {
+                    sheetView.refresh()
+                    for (r in rg.r1..minOf(rg.r2, rg.r1 + 500)) {
+                        val need = sheetView.neededRowHeightCm(r) ?: continue
+                        if (need > sheetView.rowHeightCm(r) + 0.01f) doc.setRowHeight(Session.sheet, r, r, need.toDouble().coerceAtMost(50.0))
+                    }
+                }
+            }
+        } catch (e: IllegalArgumentException) { Ui.message(this, "Too many cells", e.message ?: ""); return }
+        sheetView.refresh()
+        updateStatus()
+    }
+
+    /** A size in cm, typed in. */
+    private fun askCm(title: String, now: Float, then: (Double) -> Unit) {
+        val e = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setText(String.format(java.util.Locale.ROOT, "%.2f", now))
+            setSelectAllOnFocus(true); requestFocus()
+        }
+        val box = android.widget.FrameLayout(this).apply {
+            val m = Ui.dp(this@MainActivity, 20f).toInt()
+            setPadding(m, Ui.dp(this@MainActivity, 8f).toInt(), m, 0)
+            addView(e)
+        }
+        val d = AlertDialog.Builder(this).setTitle(title).setMessage("Centimetres (the default column is 2.26, the default row 0.45)").setView(box)
+            .setPositiveButton("OK") { _, _ ->
+                val v = e.text.toString().replace(',', '.').toDoubleOrNull()
+                if (v == null || v < 0.1 || v > 50) toast("Type a size between 0.1 and 50 cm") else then(v)
+            }
+            .setNegativeButton("Cancel", null).create()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show()
+    }
+
+    /** Hold a sheet tab: rename or delete that sheet. */
+    private fun sheetMenu(i: Int) {
+        if (!Session.editing) { toast("Start Editing to rename or delete sheets"); return }
+        val name = doc.sheets[i].name
+        Ui.choose(this, "Sheet $name", listOf("Rename…", "Delete sheet")) { pick ->
+            if (pick == 0) {
+                val e = EditText(this).apply { setText(name); isSingleLine = true; setSelectAllOnFocus(true); requestFocus() }
+                val box = android.widget.FrameLayout(this).apply {
+                    val m = Ui.dp(this@MainActivity, 20f).toInt()
+                    setPadding(m, Ui.dp(this@MainActivity, 8f).toInt(), m, 0)
+                    addView(e)
+                }
+                val d = AlertDialog.Builder(this).setTitle("Rename sheet").setView(box)
+                    .setPositiveButton("OK") { _, _ ->
+                        val n = e.text.toString().trim()
+                        val problem = doc.sheetNameProblem(n, i)
+                        if (problem != null) { Ui.message(this, "Cannot rename", problem); return@setPositiveButton }
+                        doc.renameSheet(i, n)
+                        buildTabs(); sheetView.contentChanged(); updateStatus()
+                        toast("Renamed to $n; formulas pointing at it follow")
+                    }
+                    .setNegativeButton("Cancel", null).create()
+                d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+                d.show()
+            } else {
+                if (doc.sheets.size == 1) { toast("A spreadsheet keeps at least one sheet"); return@choose }
+                AlertDialog.Builder(this).setTitle("Delete sheet $name?")
+                    .setMessage("Its cells go too. Formulas on other sheets that use it show #REF!. Undo brings it back.")
+                    .setPositiveButton("Delete") { _, _ ->
+                        doc.deleteSheet(i)
+                        if (Session.sheet >= doc.sheets.size) Session.sheet = doc.sheets.size - 1
+                        showDocument()
+                        toast("Deleted sheet $name (Undo brings it back)")
+                    }
+                    .setNegativeButton("Cancel", null).show()
             }
         }
     }
@@ -415,9 +583,20 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val last = if (rows) "row ${rg.r2 + 1}" else "column ${CellRef.colName(rg.c2)}"
         val which = if (rows) (if (n == 1) "row ${rg.r1 + 1}" else "rows ${rg.r1 + 1}–${rg.r2 + 1}")
         else (if (n == 1) "column ${CellRef.colName(rg.c1)}" else "columns ${CellRef.colName(rg.c1)}–${CellRef.colName(rg.c2)}")
-        val items = if (rows) listOf("Insert $what above $first", "Insert $what below $last", "Delete $which")
-        else listOf("Insert $what left of $first", "Insert $what right of $last", "Delete $which")
+        val nowCm = if (rows) sheetView.rowHeightCm(rg.r1) else sheetView.columnWidthCm(rg.c1)
+        val size = String.format(java.util.Locale.ROOT, "%.2f cm", nowCm)
+        val items = if (rows) listOf("Insert $what above $first", "Insert $what below $last", "Delete $which", "Row height…  (now $size)")
+        else listOf("Insert $what left of $first", "Insert $what right of $last", "Delete $which", "Column width…  (now $size)")
         Ui.choose(this, if (rows) "Rows" else "Columns", items) { i ->
+            if (i == 3) {
+                askCm(if (rows) "Row height for $which" else "Column width for $which", nowCm) { cm ->
+                    try {
+                        if (rows) doc.setRowHeight(Session.sheet, rg.r1, rg.r2, cm) else doc.setColumnWidth(Session.sheet, rg.c1, rg.c2, cm)
+                    } catch (e: Exception) { Ui.message(this, "Could not change the size", e.message ?: e.toString()); return@askCm }
+                    sheetView.refresh(); updateStatus()
+                }
+                return@choose
+            }
             val recalc = prefs.recalculate
             val at = when (i) {
                 0 -> if (rows) rg.r1 else rg.c1
@@ -455,7 +634,21 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         sheetView.setRange(sheetView.anchorR, sheetView.anchorC, sheetView.range)
         buildTabs()
         updateStatus()
-        toast("Undone: $what")
+        toast("Undone: $what  (hold Undo to redo)")
+    }
+
+    /** Brings back what Undo took back (hold the Undo button). */
+    private fun redo() {
+        val what = if (textMode) pane.redo() else doc.redo()
+        if (what == null) { toast("Nothing to redo"); return }
+        if (!textMode) {
+            if (Session.sheet >= doc.sheets.size) Session.sheet = doc.sheets.size - 1
+            sheetView.replaceSheet(doc.sheets[Session.sheet])
+            sheetView.setRange(sheetView.anchorR, sheetView.anchorC, sheetView.range)
+            buildTabs()
+        }
+        updateStatus()
+        toast("Redone: $what")
     }
 
     private fun formulaMenu() {
@@ -570,6 +763,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.uri = null
         Session.name = "New document.odt"
         Session.editing = true
+        dropRecoveryCopy()
         showDocument()
         pane.openEditor(0, 0)
         toast("New text document: editing is on. Use Save As to name it.")
@@ -582,6 +776,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.name = "New spreadsheet.ods"
         Session.sheet = 0
         Session.editing = true
+        dropRecoveryCopy()
         showDocument()
         toast("New spreadsheet: editing is on. Use Save As to name it.")
     }
@@ -611,6 +806,14 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     @Deprecated("plain startActivityForResult keeps this simple")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PHOTO) {
+            if (resultCode == Activity.RESULT_OK) photoFile()?.let { addPicture(Uri.fromFile(it), fromCamera = true) }
+            return
+        }
+        if (requestCode == REQ_PICTURE) {
+            if (resultCode == Activity.RESULT_OK) data?.data?.let { addPicture(it, fromCamera = false) }
+            return
+        }
         val uri = data?.data ?: return
         if (resultCode != Activity.RESULT_OK) return
         when (requestCode) {
@@ -659,6 +862,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     sheetView.selectMode = false
                     if (pane.selectMode) pane.toggleSelect()
                     prefs.addRecent(uri, name)
+                    dropRecoveryCopy()
                     showDocument()
                 }.onFailure { e ->
                     updateStatus()
@@ -706,6 +910,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 r.onSuccess {
                     Session.uri = uri; Session.name = name
                     prefs.addRecent(uri, name)
+                    if (!modifiedNow) dropRecoveryCopy()
                     updateStatus()
                     toast("Saved $name")
                     after?.invoke()
@@ -748,7 +953,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             toast("Press Back again to leave ods_editor")
             return
         }
-        confirmDiscard(exiting = true) { Session.doc = null; Session.text = null; finishAndRemoveTask() }
+        confirmDiscard(exiting = true) { Session.doc = null; Session.text = null; dropRecoveryCopy(); finishAndRemoveTask() }
     }
 
     private var lastBack = 0L
@@ -798,13 +1003,24 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val kinds = ParaKind.entries
         val aligns = listOf(ParaAlign.START to "Align left", ParaAlign.CENTER to "Center", ParaAlign.END to "Align right", ParaAlign.JUSTIFY to "Justify")
         val n = pane.targets().size
+        val listNow = d.listKind(p)
+        val lists = ListKind.entries
+        val inList = listNow != ListKind.NONE
+        val levels = if (inList) listOf("List: one level deeper  →", "List: one level up  ←") else emptyList()
         val items = kinds.map { if (it == kind) "${it.label}  ✓" else it.label } +
+            lists.map { if (it == listNow) "${it.label}  ✓" else it.label } + levels +
             aligns.map { (al, label) -> if (al == align) "$label  ✓" else label } +
             listOf(if (n > 1) "Delete $n paragraphs" else "Delete paragraph")
+        val listAt = kinds.size
+        val levelAt = listAt + lists.size
+        val alignAt = levelAt + levels.size
+        val deleteAt = alignAt + aligns.size
         Ui.choose(this, "Paragraph  (${d.paragraphStyleLabel(p)})", items) { i ->
             when {
-                i < kinds.size -> pane.setKind(kinds[i])
-                i < kinds.size + aligns.size -> pane.setAlign(aligns[i - kinds.size].first)
+                i < listAt -> pane.setKind(kinds[i])
+                i < levelAt -> pane.setList(lists[i - listAt])
+                i < alignAt -> if (!pane.changeListLevel(deeper = i == levelAt)) toast("An item can only go deeper under the item above it")
+                i < deleteAt -> pane.setAlign(aligns[i - alignAt].first)
                 else -> { val k = pane.deleteParagraphs(); toast("Deleted $k paragraph(s) (Undo brings it back)") }
             }
             updateStatus()
@@ -813,7 +1029,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private fun textInsertMenu() {
         val table = pane.tableInfo()
-        val base = listOf("New paragraph below", "New table…", "Line break (same paragraph)", "Today's date", "Date and time")
+        val base = listOf("New paragraph below", "New table…", "Picture from the gallery…", "Take a photo…", "Line break (same paragraph)", "Today's date", "Date and time")
         // in a table cell: rows and columns too (deleting them sits here, like for sheets)
         val tableItems = if (table == null) emptyList() else listOf(
             "Table: row above", "Table: row below", "Table: column left", "Table: column right",
@@ -831,18 +1047,108 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 updateStatus()
                 return@choose
             }
-            when (pick - tableItems.size) {
-                0 -> needParagraph { pane.newParagraphBelow() }
-                1 -> needParagraph { newTableDialog() }
-                2 -> if (!pane.insertText("\n", asLineBreak = true)) toast("Tap in a paragraph first")
+            when (base[pick - tableItems.size]) {
+                "New paragraph below" -> needParagraph { pane.newParagraphBelow() }
+                "New table…" -> needParagraph { newTableDialog() }
+                "Picture from the gallery…" -> needParagraph { pickPicture() }
+                "Take a photo…" -> needParagraph { takePhoto() }
+                "Line break (same paragraph)" -> if (!pane.insertText("\n", asLineBreak = true)) toast("Tap in a paragraph first")
                 else -> {
-                    val fmt = if (pick - tableItems.size == 3) "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
+                    val fmt = if (base[pick - tableItems.size] == "Today's date") "yyyy-MM-dd" else "yyyy-MM-dd HH:mm"
                     val s = java.text.SimpleDateFormat(fmt, java.util.Locale.ROOT).format(java.util.Date())
                     if (!pane.insertText(s)) toast("Tap in a paragraph first")
                 }
             }
             updateStatus()
         }
+    }
+
+    // ------------------------------------------------------------------ pictures (.odt)
+
+    private fun pickPicture() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*"; addCategory(Intent.CATEGORY_OPENABLE) }
+        runCatching { startActivityForResult(Intent.createChooser(i, "Picture for the document"), REQ_PICTURE) }
+            .onFailure { toast("No gallery app found") }
+    }
+
+    private fun photoFile(): java.io.File? = java.io.File(cacheDir, "photos").let { it.mkdirs(); java.io.File(it, "photo.jpg") }
+
+    private fun takePhoto() {
+        val f = photoFile() ?: return
+        f.delete()
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.photos", f)
+        val i = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(i, REQ_PHOTO) }.onFailure { toast("No camera app found") }
+    }
+
+    /**
+     * Reads the picture, turns it upright, makes a big photo smaller (at most 1600 pixels on the long
+     * side, JPEG): a phone photo is 3–8 MB, in the document it becomes about 300 KB. Then it goes
+     * into a new paragraph below the current one, up to 15 cm wide and 12 cm high.
+     */
+    private fun addPicture(uri: Uri, fromCamera: Boolean) {
+        busy = true
+        status.text = "Adding the picture…"
+        io.execute {
+            val r = runCatching {
+                val raw = if (uri.scheme == "file") java.io.File(uri.path!!).readBytes()
+                    else contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("The picture could not be read")
+                preparePicture(raw)
+            }
+            if (fromCamera) photoFile()?.delete()
+            runOnUiThread {
+                busy = false
+                r.onSuccess { (bytes, mime, size) ->
+                    val (wPx, hPx) = size
+                    var w = 15.0
+                    var h = w * hPx / wPx
+                    if (h > 12.0) { w = w * 12.0 / h; h = 12.0 }
+                    if (pane.insertPicture(bytes, mime, w, h)) {
+                        updateStatus()
+                        toast("Picture added (${bytes.size / 1024} KB). Undo takes it back.")
+                    } else toast("Tap in a paragraph first")
+                }.onFailure { e ->
+                    updateStatus()
+                    Ui.message(this, "Could not add the picture", e.message ?: e.toString())
+                }
+            }
+        }
+    }
+
+    /** Bytes to store, their type, and the picture's size in pixels. */
+    private fun preparePicture(raw: ByteArray): Triple<ByteArray, String, Pair<Int, Int>> {
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+        if (bounds.outWidth <= 0) throw IllegalStateException("This is not a picture Android can read")
+        val rotation = runCatching {
+            when (android.media.ExifInterface(raw.inputStream()).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                else -> 0
+            }
+        }.getOrDefault(0)
+        val maxSide = 1600
+        val long = maxOf(bounds.outWidth, bounds.outHeight)
+        // small PNG / JPEG pictures that need no turning are kept as they are
+        if (rotation == 0 && long <= maxSide && raw.size <= 1_500_000 && bounds.outMimeType in setOf("image/png", "image/jpeg")) {
+            return Triple(raw, bounds.outMimeType!!, bounds.outWidth to bounds.outHeight)
+        }
+        var sample = 1
+        while (long / (sample * 2) >= maxSide) sample *= 2
+        var bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw IllegalStateException("This is not a picture Android can read")
+        val scale = maxSide.toFloat() / maxOf(bmp.width, bmp.height)
+        val m = android.graphics.Matrix()
+        if (scale < 1f) m.postScale(scale, scale)
+        if (rotation != 0) m.postRotate(rotation.toFloat())
+        if (!m.isIdentity) bmp = android.graphics.Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        val out = java.io.ByteArrayOutputStream()
+        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+        return Triple(out.toByteArray(), "image/jpeg", bmp.width to bmp.height)
     }
 
     /** Rows and columns for a new table, then the table goes after the current paragraph. */
@@ -892,7 +1198,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private fun textUndo() {
         val what = pane.undo()
-        toast(if (what == null) "Nothing to undo" else "Undone: $what")
+        toast(if (what == null) "Nothing to undo" else "Undone: $what  (hold Undo to redo)")
         updateStatus()
     }
 
@@ -930,5 +1236,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     companion object {
         private const val REQ_OPEN = 1
         private const val REQ_SAVE_AS = 2
+        private const val REQ_PICTURE = 3
+        private const val REQ_PHOTO = 4
     }
 }

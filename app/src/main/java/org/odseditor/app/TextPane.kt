@@ -88,7 +88,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     var zoom = 1f
         private set
 
-    private class Holder(val p: OdtParagraph, val root: LinearLayout, val row: LinearLayout, var text: TextView)
+    private class Holder(val p: OdtParagraph, val root: LinearLayout, val row: LinearLayout, var text: TextView, var sig: Any? = null)
     private val holders = ArrayList<Holder>()
 
     /** Index of the paragraph being edited, or -1. */
@@ -120,69 +120,194 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         val keep = active
         val off = editor?.selectionStart ?: 0
         commit()
-        val frac = if (box.height > 0) scroll.scrollY.toFloat() / box.height else 0f
+        val y = scroll.scrollY
+        val top = holders.indexOfFirst { topInPage(it.root) + it.root.height >= y }.coerceAtLeast(0)
         zoom = z.coerceIn(0.5f, 3f)
         Session.textZoom = zoom
-        render()
-        box.post { scroll.scrollTo(0, (frac * box.height).toInt()) }
+        render(need = top + 40)
+        box.post { holders.getOrNull(top)?.let { scroll.scrollTo(0, topInPage(it.root)) } }
         if (keep >= 0 && host.editing) openEditor(keep, off)
         host.toast("Zoom ${(zoom * 100).toInt()}%")
     }
 
     /** Rebuilds every paragraph view (after changes that add or remove paragraphs, and Undo). */
-    fun render() {
+    /** Building the page: paragraphs [i]... still need views. A long document is built in steps between frames. */
+    private class Build(
+        val paras: List<OdtParagraph>,
+        val old: java.util.IdentityHashMap<org.w3c.dom.Element, Holder>,
+        val pageWidth: Int,
+    ) {
+        var i = 0
+        var lastPlace: String? = null
+        val grids = HashMap<org.w3c.dom.Element, TableGridView>()
+    }
+
+    private var building: Build? = null
+
+    /**
+     * Rebuilds the page. Paragraphs that did not change keep their views. Paragraphs up to [need]
+     * (and whatever fits in a short time) are made now; the rest follow in small steps, so a long
+     * document shows at once and the screen does not freeze.
+     */
+    fun render(need: Int = 0) {
         editor = null
         active = -1
+        if (building == null && holders.isNotEmpty() && update()) { paintSelection(); return }
+        val old = java.util.IdentityHashMap<org.w3c.dom.Element, Holder>()
+        for (h in holders) if (h.sig != null && h.text !is ParaEdit && h.text.parent === h.row) old[h.p.el] = h
         box.removeAllViews()
         holders.clear()
         val pad = (14 * density).toInt()
         box.setPadding(pad, (10 * density).toInt(), pad, (40 * density).toInt())
-        var lastPlace: String? = null
-        val grids = HashMap<org.w3c.dom.Element, TableGridView>()
         val pageWidth = (if (scroll.width > 0) scroll.width else a.resources.displayMetrics.widthPixels) - 2 * pad
-        for ((i, p) in doc.paragraphs.withIndex()) {
+        val st = Build(doc.paragraphs, old, pageWidth)
+        building = st
+        buildSome(st, upTo = maxOf(need, 30), maxMs = 150)
+        if (st.i < st.paras.size) buildLater(st) else building = null
+        paintSelection()
+    }
+
+    /**
+     * The page brought up to date in place: views of unchanged paragraphs stay where they are, only
+     * new or changed paragraphs get new views (Enter in a long document stays quick). False when
+     * a table is involved or much changed: then the page is built again.
+     */
+    private fun update(): Boolean {
+        val paras = doc.paragraphs
+        val old = java.util.IdentityHashMap<org.w3c.dom.Element, Holder>()
+        for (h in holders) old[h.p.el] = h
+        if (old.size != holders.size) return false
+        val pad = (14 * density).toInt()
+        val pageWidth = (if (scroll.width > 0) scroll.width else a.resources.displayMetrics.widthPixels) - 2 * pad
+        val plan = ArrayList<Pair<OdtParagraph, Any>>(paras.size)   // paragraph, and its kept holder or its runs
+        val kept = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Holder, Boolean>())
+        var fresh = 0
+        for (p in paras) {
+            val runs = doc.runs(p)
+            val sig = listOf(runs, p.styleName, p.listMark, p.listLevel, p.cells.size, zoom, pageWidth)
+            val h = old[p.el]?.takeIf { it.sig == sig && it.text !is ParaEdit && it.text.parent === it.row }
+            if (h != null) { kept.add(h); plan.add(p to h) } else {
+                if (p.cells.isNotEmpty()) return false
+                fresh++
+                plan.add(p to runs)
+            }
+        }
+        if (fresh > 150) return false
+        for (h in holders) if (h !in kept && h.p.cells.isNotEmpty()) return false
+        // views that go
+        for (h in holders) if (h !in kept) (h.root.parent as? ViewGroup)?.removeView(h.root)
+        val next = ArrayList<Holder>(paras.size)
+        var prevTop: View? = null     // the page-level view of the paragraph before
+        for ((i, step) in plan.withIndex()) {
+            val (p, what) = step
+            if (what is Holder) {
+                next.add(Holder(p, what.root, what.row, what.text, what.sig))
+                prevTop = pageLevel(what.root)
+                continue
+            }
+            @Suppress("UNCHECKED_CAST") val runs = what as List<TextRun>
             val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-            // text in a table goes into its cell of the table's grid
-            val outer = p.cells.firstOrNull()
-            val parent: ViewGroup = if (outer == null) box else {
-                val grid = grids.getOrPut(outer.table) {
-                    TableGridView(a, doc.tableShape(outer.table), density * zoom).also { g ->
-                        g.fallbackWidth = pageWidth
-                        val side = android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = true; addView(g) }
-                        box.addView(side, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            topMargin = (6 * density).toInt(); bottomMargin = (6 * density).toInt()
-                        })
-                    }
-                }
-                grid.cell(outer.row, outer.col) ?: box
-            }
-            // a table inside a table cell is shown as its cells' text with "Table2 B1" labels
-            if (p.cells.size > 1) {
-                root.setBackgroundColor(0xFFEEF2F7.toInt())
-                val cell = p.place
-                if (cell != lastPlace) root.addView(TextView(a).apply {
-                    text = cell; setTextColor(0xFF7986CB.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
-                    setPadding((4 * density).toInt(), (2 * density).toInt(), 0, 0)
-                })
-            }
-            lastPlace = p.place
-            val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
-            if (p.listMark != null) {
-                row.addView(TextView(a).apply {
-                    text = p.listMark
-                    gravity = Gravity.END
-                    setTextColor(0xFF000000.toInt())
-                    setTextSize(TypedValue.COMPLEX_UNIT_PX, ptPx(doc.paragraphLook(p).sizePt))
-                    setPadding(0, 0, (6 * density * zoom).toInt(), 0)
-                }, LinearLayout.LayoutParams((26 * density * zoom * p.listLevel).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
-            }
-            val tv = display(p, i)
+            val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+            if (p.listMark != null) row.addView(listMarkView(p), LinearLayout.LayoutParams((26 * density * zoom * p.listLevel).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+            val tv = display(p, i, runs)
             row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             root.addView(row)
-            parent.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            holders.add(Holder(p, root, row, tv))
+            val at = prevTop?.let { box.indexOfChild(it) + 1 } ?: 0
+            box.addView(root, at, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            next.add(Holder(p, root, row, tv, listOf(runs, p.styleName, p.listMark, p.listLevel, p.cells.size, zoom, pageWidth)))
+            prevTop = root
         }
+        holders.clear()
+        holders.addAll(next)
+        return true
+    }
+
+    /** The child of the page that holds [v] (a paragraph, or the table it sits in). */
+    private fun pageLevel(v: View): View {
+        var c = v
+        while (c.parent !== box && c.parent is View) c = c.parent as View
+        return c
+    }
+
+    private fun listMarkView(p: OdtParagraph) = TextView(a).apply {
+        text = p.listMark
+        gravity = Gravity.END
+        setTextColor(0xFF000000.toInt())
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, ptPx(doc.paragraphLook(p).sizePt))
+        setPadding(0, 0, (6 * density * zoom).toInt(), 0)
+    }
+
+    /** Makes views for paragraphs until [upTo] is done and [maxMs] have passed (or all are done). */
+    private fun buildSome(st: Build, upTo: Int, maxMs: Long) {
+        val start = android.os.SystemClock.uptimeMillis()
+        while (st.i < st.paras.size && (st.i <= upTo || android.os.SystemClock.uptimeMillis() - start < maxMs)) {
+            buildOne(st, st.paras[st.i], st.i)
+            st.i++
+        }
+    }
+
+    private fun buildLater(st: Build) {
+        box.postOnAnimation {
+            if (building !== st) return@postOnAnimation
+            buildSome(st, upTo = -1, maxMs = 12)
+            paintSelection()
+            if (st.i < st.paras.size) buildLater(st) else building = null
+        }
+    }
+
+    /** Paragraphs up to [index] have their views (made now when they are still waiting). */
+    private fun ensureBuilt(index: Int) {
+        val st = building ?: return
+        buildSome(st, upTo = index, maxMs = 0)
+        if (st.i >= st.paras.size) building = null
         paintSelection()
+    }
+
+    /** Every paragraph has its views (Find and Replace go through all of them). */
+    fun finishRender() = ensureBuilt(Int.MAX_VALUE)
+
+    private fun buildOne(st: Build, p: OdtParagraph, i: Int) {
+        val root = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        // text in a table goes into its cell of the table's grid
+        val outer = p.cells.firstOrNull()
+        val parent: ViewGroup = if (outer == null) box else {
+            val grid = st.grids.getOrPut(outer.table) {
+                TableGridView(a, doc.tableShape(outer.table), density * zoom).also { g ->
+                    g.fallbackWidth = st.pageWidth
+                    val side = android.widget.HorizontalScrollView(a).apply { isHorizontalScrollBarEnabled = true; addView(g) }
+                    box.addView(side, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = (6 * density).toInt(); bottomMargin = (6 * density).toInt()
+                    })
+                }
+            }
+            grid.cell(outer.row, outer.col) ?: box
+        }
+        // a table inside a table cell is shown as its cells' text with "Table2 B1" labels
+        if (p.cells.size > 1) {
+            root.setBackgroundColor(0xFFEEF2F7.toInt())
+            val cell = p.place
+            if (cell != st.lastPlace) root.addView(TextView(a).apply {
+                text = cell; setTextColor(0xFF7986CB.toInt()); setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+                setPadding((4 * density).toInt(), (2 * density).toInt(), 0, 0)
+            })
+        }
+        st.lastPlace = p.place
+        val runs = doc.runs(p)
+        val sig = if (p.cells.size > 1) null else listOf(runs, p.styleName, p.listMark, p.listLevel, p.cells.size, zoom, st.pageWidth)
+        val kept = if (sig != null) st.old[p.el]?.takeIf { it.sig == sig } else null
+        if (kept != null) {
+            (kept.root.parent as? ViewGroup)?.removeView(kept.root)
+            parent.addView(kept.root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            holders.add(Holder(p, kept.root, kept.row, kept.text, sig))
+            return
+        }
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+        if (p.listMark != null) row.addView(listMarkView(p), LinearLayout.LayoutParams((26 * density * zoom * p.listLevel).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+        val tv = display(p, i, runs)
+        row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(row)
+        parent.addView(root, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        holders.add(Holder(p, root, row, tv, sig))
     }
 
     /** How far down the page [v] is (it may sit inside a table cell). */
@@ -212,13 +337,15 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         tv.setPadding((4 * density).toInt(), (top * density * zoom).toInt(), (4 * density).toInt(), (3 * density * zoom).toInt())
     }
 
-    private fun display(p: OdtParagraph, index: Int): TextView {
+    private fun display(p: OdtParagraph, @Suppress("UNUSED_PARAMETER") index: Int, runs: List<TextRun> = doc.runs(p)): TextView {
         val tv = TextView(a)
         styleView(tv, p)
-        tv.setText(spannable(doc.runs(p), doc.paragraphLook(p)), TextView.BufferType.SPANNABLE)
+        setPicWidthFor(p)
+        tv.setText(spannable(runs, doc.paragraphLook(p)), TextView.BufferType.SPANNABLE)
         var downX = 0f; var downY = 0f
         tv.setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) { downX = e.x; downY = e.y }; false }
-        tv.setOnClickListener { tapped(index, tv.getOffsetForPosition(downX, downY)) }
+        // the view may be kept when paragraphs above it come and go: find its place when tapped
+        tv.setOnClickListener { val i = holders.indexOfFirst { it.text === tv }; if (i >= 0) tapped(i, tv.getOffsetForPosition(downX, downY)) }
         return tv
     }
 
@@ -236,7 +363,10 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     private fun paintSelection() {
         val lo = minOf(selA, selB); val hi = maxOf(selA, selB)
         holders.forEachIndexed { i, h ->
-            h.row.setBackgroundColor(if (selectMode && selA >= 0 && i in lo..hi) 0xFFBBDEFB.toInt() else 0)
+            // only when it changes: setting a background makes Android measure the whole page again
+            val want = if (selectMode && selA >= 0 && i in lo..hi) 0xFFBBDEFB.toInt() else 0
+            val now = (h.row.background as? android.graphics.drawable.ColorDrawable)?.color ?: 0
+            if (now != want) h.row.setBackgroundColor(want)
         }
     }
 
@@ -273,13 +403,27 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
 
     /** A picture, field or note: drawn as a small grey label, kept as it was. */
     inner class ObjSpan(val run: TextRun) : ReplacementSpan() {
+        private val maxW = picMaxW
+        /** The picture to draw and its size on screen, or null for a grey label. */
+        private val pic: Triple<android.graphics.Bitmap, Int, Int>? by lazy { pictureFor(run, maxW) }
         private fun labelPaint(p: Paint) = Paint(p).apply { textSize = ptPx(run.look.sizePt) * 0.8f; color = 0xFF5C6BC0.toInt(); typeface = Typeface.DEFAULT }
         override fun getSize(p: Paint, t: CharSequence?, s: Int, e: Int, fm: Paint.FontMetricsInt?): Int {
-            if (fm != null) { val m = p.fontMetricsInt; fm.ascent = m.ascent; fm.descent = m.descent; fm.top = m.top; fm.bottom = m.bottom }
+            val pc = pic
+            if (fm != null) {
+                val m = p.fontMetricsInt
+                fm.ascent = m.ascent; fm.descent = m.descent; fm.top = m.top; fm.bottom = m.bottom
+                if (pc != null) { fm.ascent = -pc.third; fm.top = -pc.third }
+            }
+            if (pc != null) return pc.second
             if (run.label.isEmpty()) return 0
             return (labelPaint(p).measureText(run.label) + 8 * density).toInt()
         }
         override fun draw(c: Canvas, t: CharSequence?, s: Int, e: Int, x: Float, top: Int, y: Int, bottom: Int, p: Paint) {
+            val pc = pic
+            if (pc != null) {
+                c.drawBitmap(pc.first, null, RectF(x, (y - pc.third).toFloat(), x + pc.second, y.toFloat()), picPaint)
+                return
+            }
             if (run.label.isEmpty()) return
             val lp = labelPaint(p)
             val w = lp.measureText(run.label) + 8 * density
@@ -287,6 +431,45 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
             c.drawRoundRect(RectF(x + density, top + 2 * density, x + w - density, bottom - 2 * density), 4 * density, 4 * density, bg)
             c.drawText(run.label, x + 4 * density, y.toFloat(), lp)
         }
+    }
+
+    // ------------------------------------------------------------------ pictures
+
+    private val picPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+    /** Widest a picture may be drawn: the page, or part of it in a table cell. Set before spans are made. */
+    private var picMaxW = 0
+
+    private fun setPicWidthFor(p: OdtParagraph) {
+        val page = ((if (scroll.width > 0) scroll.width else a.resources.displayMetrics.widthPixels) - 2 * (14 * density) - 8 * density).toInt()
+        picMaxW = if (p.cells.isEmpty()) page else (page * 0.4f).toInt()
+    }
+
+    /** Decoded pictures, by image file and width. */
+    private val bitmaps = object : android.util.LruCache<String, android.graphics.Bitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: android.graphics.Bitmap) = value.byteCount
+    }
+
+    private fun pictureFor(run: TextRun, maxW: Int): Triple<android.graphics.Bitmap, Int, Int>? {
+        val pic = runCatching { doc.picture(run.objectId) }.getOrNull() ?: return null
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(pic.bytes, 0, pic.bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        // size on the page (cm), else the image's own size at 96 dpi
+        val cmPx = 37.8f * density * zoom
+        var w = ((pic.widthCm?.toFloat() ?: (bounds.outWidth / 96f * 2.54f)) * cmPx)
+        var h = ((pic.heightCm?.toFloat() ?: (bounds.outHeight / 96f * 2.54f)) * cmPx)
+        if (maxW > 0 && w > maxW) { h = h * maxW / w; w = maxW.toFloat() }
+        val wi = w.toInt().coerceAtLeast(1); val hi = h.toInt().coerceAtLeast(1)
+        val key = "${System.identityHashCode(pic.bytes)}:$wi"
+        val bmp = bitmaps.get(key) ?: run {
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= wi && bounds.outHeight / (sample * 2) >= hi) sample *= 2
+            val b = android.graphics.BitmapFactory.decodeByteArray(pic.bytes, 0, pic.bytes.size,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            bitmaps.put(key, b); b
+        }
+        return Triple(bmp, wi, hi)
     }
 
     /** Marks a '\n' that is a line break inside the paragraph (not a new paragraph). */
@@ -375,6 +558,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     }
 
     fun openEditor(index: Int, offset: Int, selEnd: Int = offset) {
+        ensureBuilt(index)
         if (index == active && editor != null) { editor!!.setSelection(offset.coerceIn(0, editor!!.length()), selEnd.coerceIn(0, editor!!.length())); return }
         closeEditor()
         if (index !in holders.indices) return
@@ -393,6 +577,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         ed.isSingleLine = false
         ed.setHorizontallyScrolling(false)
         ed.maxLines = Int.MAX_VALUE
+        setPicWidthFor(p)
         ed.setText(spannable(editorRuns, base), TextView.BufferType.EDITABLE)
         ed.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
@@ -405,6 +590,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         h.row.removeView(h.text)
         h.row.addView(ed, idx, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         h.text = ed
+        h.sig = null   // its text may change: never kept as it was
         editor = ed
         active = index
         ed.requestFocus()
@@ -467,6 +653,15 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
             done = c + 1
         }
         pieces.add(rest)
+        // Enter in an empty list item ends the list there (or moves the item one level up)
+        if (pieces.size == 2 && Runs.length(pieces[0]) == 0 && Runs.length(pieces[1]) == 0 && !p.listMark.isNullOrEmpty()) {
+            editor = null
+            val keep = scroll.scrollY
+            doc.changeListLevel(listOf(p), deeper = false)
+            refreshKeepingPlace(keep, i, 0)
+            host.documentChanged()
+            return
+        }
         editor = null // the views are rebuilt below
         doc.batch("New paragraph") {
             doc.setRuns(p, Runs.merged(pieces[0]))
@@ -483,9 +678,22 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     private fun backspaceAtStart() {
         val ed = editor ?: return
         val i = active
+        val cur = holders[i].p
+        // first Backspace in a list item takes away its bullet / number (one level at a time)
+        if (!cur.listMark.isNullOrEmpty()) {
+            val runs = Runs.merged(runsOf(ed.text!!, doc.paragraphLook(cur)))
+            editor = null
+            val keep = scroll.scrollY
+            doc.batch("List level less deep") {
+                if (runs != editorRuns) doc.setRuns(cur, runs)
+                doc.changeListLevel(listOf(doc.paragraphOf(cur.el) ?: cur), deeper = false)
+            }
+            refreshKeepingPlace(keep, i, 0)
+            host.documentChanged()
+            return
+        }
         if (i <= 0) return
         val prev = holders[i - 1].p
-        val cur = holders[i].p
         if (!doc.canJoin(prev, cur)) { host.toast("Text in a table cell cannot join the paragraph above"); return }
         val curRuns = Runs.merged(runsOf(ed.text!!, doc.paragraphLook(cur)))
         editor = null
@@ -538,7 +746,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
                 for (sp in t.getSpans(0, 0, RunSpan::class.java)) t.removeSpan(sp)
                 t.setSpan(RunSpan(fresh[0]), 0, 0, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
                 host.toast("Applies to what you type next")
-            } else setRunSpans(t, fresh, base, append = false)
+            } else { setPicWidthFor(p); setRunSpans(t, fresh, base, append = false) }
             ed.setSelection(ss, se)
             ed.invalidate(); ed.requestLayout()
             commit()
@@ -558,7 +766,9 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     }
 
     private fun refreshKeepingPlace(keepScroll: Int = scroll.scrollY, reopen: Int = -1, offset: Int = 0) {
-        render()
+        // the paragraphs that were on screen (and the one to reopen) are made right away
+        val onScreen = holders.indexOfFirst { topInPage(it.root) + it.root.height >= keepScroll }.let { if (it < 0) holders.size else it }
+        render(need = maxOf(onScreen + 40, reopen))
         scroll.post { scroll.scrollTo(0, keepScroll) }
         if (reopen >= 0) openEditor(reopen, offset)
         host.documentChanged()
@@ -582,6 +792,29 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         val keep = scroll.scrollY
         doc.batch("Alignment") { for (i in list) doc.setAlign(doc.paragraphs[i], align) }
         refreshKeepingPlace(keep, reopen, off)
+    }
+
+    /** Bullets, numbering, or out of the list, for the selection or the current paragraph. */
+    fun setList(kind: org.odseditor.core.ListKind) {
+        val list = targets(); if (list.isEmpty()) return
+        val reopen = if (selectMode) -1 else active
+        val off = editor?.selectionStart ?: 0
+        commit(); editor = null
+        val keep = scroll.scrollY
+        doc.setList(list.map { doc.paragraphs[it] }, kind)
+        refreshKeepingPlace(keep, reopen, off)
+    }
+
+    /** List items one level deeper or less deep; false when none could move. */
+    fun changeListLevel(deeper: Boolean): Boolean {
+        val list = targets(); if (list.isEmpty()) return false
+        val reopen = if (selectMode) -1 else active
+        val off = editor?.selectionStart ?: 0
+        commit(); editor = null
+        val keep = scroll.scrollY
+        val moved = doc.changeListLevel(list.map { doc.paragraphs[it] }, deeper)
+        refreshKeepingPlace(keep, reopen, off)
+        return moved
     }
 
     fun deleteParagraphs(): Int {
@@ -666,6 +899,29 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         return what
     }
 
+    fun redo(): String? {
+        commit(); editor = null
+        val keep = scroll.scrollY
+        val what = doc.redo() ?: return null
+        selA = -1; selB = -1
+        refreshKeepingPlace(keep)
+        return what
+    }
+
+    /** Insert menu: a picture (image file bytes) in a new paragraph below the current one. */
+    fun insertPicture(bytes: ByteArray, mime: String, widthCm: Double, heightCm: Double): Boolean {
+        val i = targets().lastOrNull() ?: (holders.size - 1).takeIf { it >= 0 } ?: return false
+        commit(); editor = null
+        val keep = scroll.scrollY
+        val placed = doc.insertPicture(doc.paragraphs[i], bytes, mime, widthCm, heightCm)
+        if (selectMode) toggleSelect()
+        refreshKeepingPlace(keep)
+        val at = doc.paragraphs.indexOfFirst { it.el === placed.el }
+        if (at >= 0) scroll.post { holders.getOrNull(at)?.root?.let { scroll.smoothScrollTo(0, (topInPage(it) - scroll.height / 3).coerceAtLeast(0)) } }
+        host.documentChanged()
+        return true
+    }
+
     // ------------------------------------------------------------------ find
 
     private var findPara = 0
@@ -673,6 +929,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
 
     /** Next place of [q] after the cursor, wrapping round. Shows it; false when it is nowhere. */
     fun findNext(q: String): Boolean {
+        finishRender()
         if (q.isEmpty()) return false
         commit()
         val n = holders.size
@@ -703,6 +960,7 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
     }
 
     fun replaceAll(q: String, with: String): Int {
+        finishRender()
         if (q.isEmpty()) return 0
         commit(); editor = null
         val keep = scroll.scrollY

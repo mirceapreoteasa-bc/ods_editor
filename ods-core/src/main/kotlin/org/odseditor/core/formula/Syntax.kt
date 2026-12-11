@@ -395,6 +395,20 @@ object Syntax {
     }
 
     /**
+     * References to sheet [old] after it got the name [new] (or after it was deleted, [new] null:
+     * they become #REF!). Null when the formula does not point at that sheet.
+     */
+    fun renameSheet(user: String, old: String, new: String?): String? {
+        var changed = false
+        val tokens = tokenize(user).map { t ->
+            if (t !is Token.Ref || t.ref.sheet == null || !t.ref.sheet.equals(old, ignoreCase = true)) return@map t
+            changed = true
+            if (new == null) Token.Err("#REF!") else Token.Ref(t.ref.copy(sheet = new))
+        }
+        return if (changed) userText(tokens) else null
+    }
+
+    /**
      * Moves relative references by (dRows, dCols), for pasting a copied formula elsewhere.
      * A reference pushed off the sheet becomes #REF!.
      */

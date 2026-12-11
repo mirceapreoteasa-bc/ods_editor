@@ -33,6 +33,8 @@ sealed class StyleChange {
     data class FontSize(val pt: Float) : StyleChange()
     data class FontName(val name: String) : StyleChange()
     data class Borders(val on: Boolean, val rgb: Int = 0x000000) : StyleChange()
+    /** Long text goes on several lines inside the cell. */
+    data class Wrap(val on: Boolean) : StyleChange()
 }
 
 /**
@@ -205,6 +207,41 @@ class StyleBook internal constructor(private val doc: OdsDocument) {
         return (props.attr(Ns.STYLE, "row-height") ?: props.attr(Ns.STYLE, "min-row-height"))?.let { lengthCm(it) }
     }
 
+    /** An automatic column style [cm] wide (an existing one when there is one). */
+    internal fun columnStyle(cm: Double): String =
+        sizeStyle("table-column", "table-column-properties", "coW", listOf(Ns.STYLE to "column-width" to cm(cm)))
+
+    /** An automatic row style [cm] high, not resized by LibreOffice. */
+    internal fun rowStyle(cm: Double): String =
+        sizeStyle("table-row", "table-row-properties", "roW",
+            listOf(Ns.STYLE to "row-height" to cm(cm), Ns.STYLE to "use-optimal-row-height" to "false"))
+
+    private fun cm(v: Double) = "%.3fcm".format(java.util.Locale.ROOT, v)
+
+    private fun sizeStyle(family: String, propsLocal: String, prefix: String, props: List<Pair<Pair<String, String>, String>>): String {
+        for (s in styleElements(automaticStyles(), family)) {
+            val p = Xml.child(s, Ns.STYLE, propsLocal) ?: continue
+            if (p.attributes.length == props.size && props.all { (k, v) -> p.getAttributeNS(k.first, k.second) == v }) return s.getAttributeNS(Ns.STYLE, "name")
+        }
+        val used = HashSet<String>()
+        for (d in listOfNotNull(doc.content, doc.stylesXml)) for (s in Xml.descendants(d, Ns.STYLE, "style")) used.add(s.getAttributeNS(Ns.STYLE, "name"))
+        var i = 1
+        while ("$prefix$i" in used) i++
+        val st = Xml.create(doc.content, Ns.STYLE, "style")
+        Xml.setAttr(st, Ns.STYLE, "name", "$prefix$i")
+        Xml.setAttr(st, Ns.STYLE, "family", family)
+        val p = Xml.create(doc.content, Ns.STYLE, propsLocal)
+        for ((k, v) in props) Xml.setAttr(p, k.first, k.second, v)
+        st.appendChild(p)
+        val auto = automaticStyles() ?: Xml.create(doc.content, Ns.OFFICE, "automatic-styles").also {
+            doc.content.documentElement.insertBefore(it, Xml.child(doc.content.documentElement, Ns.OFFICE, "body"))
+        }
+        // column and row styles first, like LibreOffice writes them
+        auto.insertBefore(st, Xml.children(auto).firstOrNull { it.getAttributeNS(Ns.STYLE, "family") == "table-cell" })
+        invalidate()
+        return "$prefix$i"
+    }
+
     // ------------------------------------------------------------------ changes
 
     /**
@@ -321,6 +358,10 @@ class StyleBook internal constructor(private val doc: OdsDocument) {
                 val c = propsElement(style, "table-cell-properties")
                 for (side in listOf("border-top", "border-bottom", "border-left", "border-right")) c.removeAttributeNS(Ns.FO, side)
                 Xml.setAttr(c, Ns.FO, "border", if (change.on) "0.06pt solid ${hex(change.rgb)}" else "none")
+            }
+            is StyleChange.Wrap -> {
+                val c = propsElement(style, "table-cell-properties")
+                Xml.setAttr(c, Ns.FO, "wrap-option", if (change.on) "wrap" else "no-wrap")
             }
         }
     }

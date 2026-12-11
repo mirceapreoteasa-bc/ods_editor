@@ -54,10 +54,19 @@ class OdsDocument private constructor(
     /** Sets [modified] again, e.g. when writing the saved bytes to the phone failed. */
     fun markModified() { modified = true }
 
-    /** Goes up with every change; tells undo whether anything happened since a checkpoint. */
-    private var version = 0L
+    /** Goes up with every change (also Undo / Redo); the app uses it to see whether anything changed. */
+    var version = 0L
+        private set
 
-    private fun touch() { modified = true; version++ }
+    private fun touch() {
+        modified = true; version++
+        if (!restoring) redoStack.clear()
+        if (!valueOnly) deps = null   // formulas or the sheet layout may have changed
+    }
+
+    /** True while only cell values change (typing a number, storing results): [deps] stays right. */
+    private var valueOnly = false
+    private inline fun <T> valuesOnly(block: () -> T): T { val was = valueOnly; valueOnly = true; try { return block() } finally { valueOnly = was } }
 
     // ------------------------------------------------------------------ undo
 
@@ -68,6 +77,13 @@ class OdsDocument private constructor(
 
     /** What Undo would take back, or null. */
     val undoLabel: String? get() = undoStack.lastOrNull { it.version != version }?.label
+
+    /** Steps taken back by Undo, newest last; any new change forgets them. */
+    private val redoStack = ArrayDeque<Snapshot>()
+    private var restoring = false
+
+    /** What Redo would bring back, or null. */
+    val redoLabel: String? get() = redoStack.lastOrNull()?.label
 
     /**
      * Remembers the sheet data before a change. Only content.xml is kept: the editor never
@@ -93,14 +109,28 @@ class OdsDocument private constructor(
         while (true) {
             val top = undoStack.removeLastOrNull() ?: return null
             if (top.version == version) continue // taken before a change that never happened
-            val fresh = Xml.parse(unpack(top.packed), "undo copy")
-            content.replaceChild(content.importNode(fresh.documentElement, true), content.documentElement)
-            loadSheets()
-            styles.reset()
-            parsedFormulas.clear()
-            touch()
+            redoStack.addLast(Snapshot(top.label, version, pack(Xml.serialize(content))))
+            restore(top.packed)
             return top.label
         }
+    }
+
+    /** Brings back the last change Undo took back; its name, or null. */
+    fun redo(): String? {
+        val top = redoStack.removeLastOrNull() ?: return null
+        undoStack.addLast(Snapshot(top.label, version, pack(Xml.serialize(content))))
+        restore(top.packed)
+        return top.label
+    }
+
+    private fun restore(packed: ByteArray) {
+        val fresh = Xml.parse(unpack(packed), "undo copy")
+        content.replaceChild(content.importNode(fresh.documentElement, true), content.documentElement)
+        loadSheets()
+        styles.reset()
+        parsedFormulas.clear()
+        restoring = true
+        try { touch() } finally { restoring = false }
     }
 
     private fun pack(b: ByteArray): ByteArray {
@@ -152,6 +182,14 @@ class OdsDocument private constructor(
         }
         val v = OdsSheet.parseInput(input)
         if (v == Value.Empty && sh.cellElement(r, c) == null) return
+        // a value where there was no formula: the formulas stay the same, only the ones using this cell need work
+        if (sh.formula(r, c) == null) { valuesOnly { setValue(sheet, r, c, v) }; if (recalcAll) recalcFrom(sheet, r, c); return }
+        setValue(sheet, r, c, v)
+        if (recalcAll) recalcAll()
+    }
+
+    private fun setValue(sheet: Int, r: Int, c: Int, v: Value) {
+        val sh = sheets[sheet]
         val el = sh.ensureCell(r, c)
         // a typed plain number in a date / percent / currency cell keeps that kind
         val stored = if (v is Value.Num && v.kind == NumKind.FLOAT) {
@@ -164,7 +202,6 @@ class OdsDocument private constructor(
         sh.writeValue(el, stored, null, showText(stored, sh.cellStyleName(r, c)))
         sh.reindex()
         touch()
-        if (recalcAll) recalcAll()
     }
 
     private fun showText(v: Value, styleName: String?): String = when (v) {
@@ -219,7 +256,7 @@ class OdsDocument private constructor(
         runCatching { Parser(Syntax.tokenize(Syntax.odfToUser(odf))).parseAll() }.getOrNull()
     }
 
-    private inner class Recalc(private val all: Boolean, private val only: Triple<Int, Int, Int>?) : CellSource {
+    private inner class Recalc(private val all: Boolean, private val only: Triple<Int, Int, Int>?, private val dirty: Set<Long>? = null) : CellSource {
         val memo = HashMap<Long, Value>()
         val visiting = HashSet<Long>()
         val results = HashMap<Long, Value>()   // formula cells we computed (to write back)
@@ -236,7 +273,7 @@ class OdsDocument private constructor(
             memo[k]?.let { return it }
             val sh = sheets[sheet]
             val f = sh.formula(row, col)
-            val compute = f != null && (all || (only != null && only == Triple(sheet, row, col)))
+            val compute = f != null && (all || (only != null && only == Triple(sheet, row, col)) || dirty?.contains(k) == true)
             if (!compute) return sh.storedValue(row, col).also { memo[k] = it }
             if (!visiting.add(k)) return Value.Err(Errors.CIRC)
             try {
@@ -278,6 +315,95 @@ class OdsDocument private constructor(
         return changed
     }
 
+    // ------------------------------------------------------------------ which formulas use which cells
+
+    /** A block of cells a formula reads. */
+    private class Box(val sheet: Int, val r1: Int, val c1: Int, val r2: Int, val c2: Int)
+
+    /** For every formula cell: what it reads. Built when needed, dropped when formulas change. */
+    private class Deps(
+        val formulas: Int,
+        val byCell: HashMap<Long, MutableList<Long>>,       // a single cell -> formulas reading it
+        val ranges: List<Pair<Box, Long>>,                   // a range -> a formula reading it
+        val always: List<Long>,                              // formulas to work out every time
+    )
+
+    private var deps: Deps? = null
+
+    private fun cellKey(s: Int, r: Int, c: Int) = (s.toLong() shl 52) or (r.toLong() shl 20) or c.toLong()
+
+    private fun deps(): Deps {
+        deps?.let { return it }
+        val byCell = HashMap<Long, MutableList<Long>>()
+        val ranges = ArrayList<Pair<Box, Long>>()
+        val always = ArrayList<Long>()
+        var count = 0
+        for ((si, sh) in sheets.withIndex()) {
+            splitRepeatedFormulas(sh)
+            for (r in 0 until sh.usedRows) for (c in 0 until sh.usedCols) {
+                val f = sh.formula(r, c) ?: continue
+                count++
+                val k = cellKey(si, r, c)
+                val node = parsed(f) ?: continue
+                val boxes = ArrayList<Box>()
+                if (!readsOf(node, si, boxes)) { always.add(k); continue }
+                for (b in boxes) {
+                    if (b.r1 == b.r2 && b.c1 == b.c2) byCell.getOrPut(cellKey(b.sheet, b.r1, b.c1)) { ArrayList(2) }.add(k)
+                    else ranges.add(b to k)
+                }
+            }
+        }
+        return Deps(count, byCell, ranges, always).also { deps = it }
+    }
+
+    /** Adds the cells [n] reads; false when that cannot be known ahead (NOW, INDIRECT, a named range...). */
+    private fun readsOf(n: FNode, sheet: Int, out: MutableList<Box>): Boolean = when (n) {
+        is FNode.Ref -> {
+            val s = n.ref.sheet?.let { sheetIndex(it) } ?: sheet
+            if (s < 0) false else {
+                val a = n.ref.a; val b = n.ref.b ?: a
+                out.add(Box(s, minOf(a.row, b.row), minOf(a.col, b.col), maxOf(a.row, b.row), maxOf(a.col, b.col)))
+                true
+            }
+        }
+        is FNode.Name -> false
+        is FNode.Call -> n.name.uppercase() !in VOLATILE && n.args.all { readsOf(it, sheet, out) }
+        is FNode.Unary -> readsOf(n.e, sheet, out)
+        is FNode.Percent -> readsOf(n.e, sheet, out)
+        is FNode.Binary -> readsOf(n.l, sheet, out) && readsOf(n.r, sheet, out)
+        else -> true
+    }
+
+    /**
+     * After a value was typed into ([s], [r], [c]): works out again only the formulas that use
+     * it, directly or through other formulas (plus those that can change any time).
+     */
+    private fun recalcFrom(s: Int, r: Int, c: Int) {
+        val d = deps()
+        if (d.formulas == 0) return
+        val dirty = LinkedHashSet<Long>()
+        val work = ArrayDeque<Long>()
+        work.add(cellKey(s, r, c))
+        for (k in d.always) if (dirty.add(k)) work.add(k)
+        while (work.isNotEmpty()) {
+            val k = work.removeFirst()
+            val ks = (k ushr 52).toInt(); val kr = ((k ushr 20) and 0xFFFFFFFFL).toInt(); val kc = (k and 0xFFFFF).toInt()
+            d.byCell[k]?.forEach { if (dirty.add(it)) work.add(it) }
+            for ((b, f) in d.ranges) if (b.sheet == ks && kr in b.r1..b.r2 && kc in b.c1..b.c2 && dirty.add(f)) work.add(f)
+            if (dirty.size > d.formulas / 2) { recalcAll(); return }   // most of them: the plain way is as quick
+        }
+        if (dirty.isEmpty()) return
+        val rc = Recalc(false, null, dirty)
+        for (k in dirty) {
+            val ks = (k ushr 52).toInt(); val kr = ((k ushr 20) and 0xFFFFFFFFL).toInt(); val kc = (k and 0xFFFFF).toInt()
+            rc.value(ks, kr, kc)
+        }
+        for (k in dirty) {
+            val v = rc.results[k] ?: continue
+            store((k ushr 52).toInt(), ((k ushr 20) and 0xFFFFFFFFL).toInt(), (k and 0xFFFFF).toInt(), v)
+        }
+    }
+
     private fun recalculateCell(s: Int, r: Int, c: Int) {
         val rc = Recalc(false, Triple(s, r, c))
         val v = rc.value(s, r, c)
@@ -295,7 +421,7 @@ class OdsDocument private constructor(
         val el = sh.cellElement(r, c) ?: return false
         val f = sh.formula(r, c) ?: return false
         sh.writeValue(el, v, f, shown)
-        touch()
+        valuesOnly { touch() }
         return true
     }
 
@@ -380,10 +506,71 @@ class OdsDocument private constructor(
         return sheets.size - 1
     }
 
+    /** Columns [c1]..[c2] get the width [cm]. */
+    fun setColumnWidth(sheet: Int, c1: Int, c2: Int, cm: Double) = batch("Column width") {
+        require(cm in 0.1..50.0) { "Width between 0.1 and 50 cm" }
+        val s = sheets[sheet]
+        val name = styles.columnStyle(cm)
+        for (c in c1..c2) Xml.setAttr(s.columnElement(c), Ns.TABLE, "style-name", name)
+        styles.invalidate()
+        touch()
+    }
+
+    /** Rows [r1]..[r2] get the height [cm]. */
+    fun setRowHeight(sheet: Int, r1: Int, r2: Int, cm: Double) = batch("Row height") {
+        require(cm in 0.1..50.0) { "Height between 0.1 and 50 cm" }
+        val s = sheets[sheet]
+        val name = styles.rowStyle(cm)
+        for (r in r1..r2) Xml.setAttr(s.rowElement(r), Ns.TABLE, "style-name", name)
+        styles.invalidate()
+        touch()
+    }
+
+    /** Why [name] cannot be a sheet name (for sheet [except]), or null when it can. */
+    fun sheetNameProblem(name: String, except: Int = -1): String? = when {
+        name.isBlank() -> "A sheet needs a name"
+        name.length > 100 -> "That name is too long"
+        name.any { it in "[]*?:/\\" } || name.startsWith("'") -> "A sheet name cannot have [ ] * ? : / \\ or start with '"
+        else -> sheets.withIndex().firstOrNull { (i, s) -> i != except && s.name.equals(name, ignoreCase = true) }
+            ?.let { "There is already a sheet called ${it.value.name}" }
+    }
+
+    /** Gives sheet [index] the name [name]; formulas pointing at it follow. */
+    fun renameSheet(index: Int, name: String) = batch("Rename sheet") {
+        sheetNameProblem(name, index)?.let { throw IllegalArgumentException(it) }
+        val old = sheets[index].name
+        if (old == name) return@batch
+        rewriteSheetRefs(old, name)
+        sheets[index].name = name
+        parsedFormulas.clear()
+        touch()
+    }
+
+    /** Removes sheet [index] (never the last one); formulas pointing at it become #REF!. */
+    fun deleteSheet(index: Int) = batch("Delete sheet") {
+        require(sheets.size > 1) { "A spreadsheet keeps at least one sheet" }
+        val old = sheets[index].name
+        val t = sheets[index].table
+        t.parentNode.removeChild(t)
+        sheets.removeAt(index)
+        rewriteSheetRefs(old, null)
+        parsedFormulas.clear()
+        touch()
+        recalcAll()
+    }
+
+    private fun rewriteSheetRefs(old: String, new: String?) {
+        for (sh in sheets) for (el in sh.formulaCells()) {
+            val user = runCatching { Syntax.odfToUser(el.getAttributeNS(Ns.TABLE, "formula")) }.getOrNull() ?: continue
+            val moved = Syntax.renameSheet(user, old, new) ?: continue
+            runCatching { Syntax.userToOdf(moved) }.onSuccess { Xml.setAttr(el, Ns.TABLE, "formula", it) }
+        }
+    }
+
     // ------------------------------------------------------------------ saving
 
-    /** The package as .ods bytes. Clears [modified]. */
-    fun save(): ByteArray {
+    /** The package as .ods bytes. Clears [modified], unless [markSaved] is false (a recovery copy). */
+    fun save(markSaved: Boolean = true): ByteArray {
         val bytes = OdfPackage.write(entries, MIME_ODS) { name ->
             when (name) {
                 "content.xml" -> Xml.serialize(content)
@@ -391,7 +578,7 @@ class OdsDocument private constructor(
                 else -> null
             }
         }
-        modified = false
+        if (markSaved) modified = false
         return bytes
     }
 
@@ -399,6 +586,8 @@ class OdsDocument private constructor(
         const val MIME_ODS = OdfPackage.MIME_ODS
         const val MIME_ODT = OdfPackage.MIME_ODT
         const val MAX_UNDO = 30
+        /** Functions whose result can change without any cell changing, or that read cells chosen while running. */
+        private val VOLATILE = setOf("NOW", "TODAY", "RAND", "RANDBETWEEN", "INDIRECT", "OFFSET", "INFO", "CELL")
 
         fun load(bytes: ByteArray): OdsDocument {
             val entries = OdfPackage.read(bytes)

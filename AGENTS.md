@@ -16,7 +16,14 @@ Two modules:
     changes, reusing an identical one when it exists.
   - Undo: before each change `checkpoint()` keeps a deflated copy of content.xml (30 steps,
     40 MB); `batch {}` makes one step of many changes (Paste). Inner calls use `recalcAll()`
-    so a recalculation is not a step of its own.
+    so a recalculation is not a step of its own. Redo: Undo keeps the state it left on a redo
+    stack; any new change clears it (`touch()`), not Undo/Redo themselves (`restoring`).
+  - Recalc: typing a plain value recalculates only the formulas that read that cell, directly or
+    through other formulas (`deps()`: which formula reads which cells; dropped by `touch()`
+    unless inside `valuesOnly {}`). NOW/RAND/INDIRECT/OFFSET/named ranges: always.
+  - Sheets: column width / row height (automatic styles `coW#`, `roW#`), Wrap text
+    (`StyleChange.Wrap`), rename / delete sheet (formulas follow / become #REF!),
+    `OdsSheet.merges` for merged cells (shown only, no merging yet).
   - `formula/` — `Syntax` (user form `=SUM(A1:B2)` <-> file form `of:=SUM([.A1:.B2])`),
     `Parser`, `Evaluator` (~150 functions, list in `FunctionList`). Unknown functions and
     named ranges keep the value saved in the file.
@@ -25,13 +32,20 @@ Two modules:
     fields, notes, bookmarks are one `\uFFFC` run each and are moved back untouched. New looks
     become automatic text styles `TW1`..., alignment `PW1`...; Heading/Title styles are added to
     styles.xml only when missing. Table rows/columns work on a `Grid` of the table (repeats split
-    only when changing; merged cells grow / shrink). `Runs` = split / restyle / replace helpers. `OdfPackage` = zip
+    only when changing; merged cells grow / shrink). Lists: `setList` (bullets / numbering /
+    none, styles `LW_Bullet` / `LW_Number`), `changeListLevel`. Pictures: `picture(objectId)`,
+    `insertPicture` (file in Pictures/, listed in META-INF/manifest.xml, anchored as-char). `Runs` = split / restyle / replace helpers. `OdfPackage` = zip
     read/write shared by both document kinds.
 - `app` — Android UI, XML layout + Kotlin views, package `org.odseditor.app`,
   minSdk 26 / targetSdk 35, one APK for all phones. `SheetView` draws the grid; `TextPane`
   shows a text document as one view per paragraph and swaps in an edit box for the tapped one.
   Table paragraphs go into the cell boxes of a `TableGridView` (shape from `OdtDocument.tableShape`).
   In text mode Insert row / Insert column / Formula become **Paragraph** / **Insert** / **Find**.
+  Hold **Undo** = Redo. `Recovery` keeps a copy of a changed document in the app's storage
+  (every minute and when the app goes to the background) and offers it at the next start.
+  `TextPane.render()` keeps the views of unchanged paragraphs (`Holder.sig`), updates the page in
+  place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
+  need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
 ## Build & test
 
@@ -66,7 +80,9 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 17:52 (3.6 MB), copies
-  `ods_editor-debug-20261210-1752.apk`. Adds New table for .odt. Installed on the Armor 30 Pro
-  (17:52). The BV5200 Pro has the 17:42 build.
+- `release/ods_editor-debug.apk`: 2026-12-10 18:46 (3.7 MB), copies
+  `ods_editor-debug-20261210-1846.apk`. Redo, recovery copy, lists, pictures, sheet column
+  width / row height / wrap / rename / delete, merged cells shown, faster edits in big files,
+  long .odt documents fast (built in steps, no baseline lining-up of rows).
+  On the Armor 30 Pro (tested there); the BV5200 Pro has 17:42.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.

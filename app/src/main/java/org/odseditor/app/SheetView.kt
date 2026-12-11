@@ -83,6 +83,11 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
     private val shownCache = HashMap<Long, Pair<String, Boolean>>()
 
+    /** Merged areas of the sheet, and for every cell in one: its area. */
+    private var mergeAreas: List<CellRange> = emptyList()
+    private val mergeOf = HashMap<Long, CellRange>()
+    private fun key(r: Int, c: Int) = (r.toLong() shl 32) or c.toLong()
+
     private val gridPaint = Paint().apply { color = 0xFFD0D0D0.toInt(); strokeWidth = 1f }
     private val borderPaint = Paint().apply { color = Color.BLACK; strokeWidth = max(1f, dp * 0.8f) }
     private val fillPaint = Paint()
@@ -102,6 +107,12 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         shownCache.clear()
         val s = sheet
         if (s == null) { rows = 0; cols = 0; invalidate(); return }
+        mergeAreas = s.merges
+        mergeOf.clear()
+        for (m in mergeAreas) {
+            if (m.rows.toLong() * m.cols > 20_000) continue
+            for (r in m.r1..m.r2) for (c in m.c1..m.c2) mergeOf[key(r, c)] = m
+        }
         rows = min(OdsSheet.MAX_ROWS, max(max(s.usedRows + 60, 200), range.r2 + 40))
         cols = min(OdsSheet.MAX_COLS, max(max(s.usedCols + 8, 26), range.c2 + 8))
         colX = FloatArray(cols + 1)
@@ -160,8 +171,10 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         if (extend) {
             range = CellRange.of(anchorR, anchorC, r, c)
         } else {
-            anchorR = r; anchorC = c
-            range = CellRange(r, c, r, c)
+            // a tap anywhere in merged cells picks the whole area; its text sits in the top-left cell
+            val m = mergeOf[key(r, c)]
+            anchorR = m?.r1 ?: r; anchorC = m?.c1 ?: c
+            range = m ?: CellRange(r, c, r, c)
         }
         if (range.r2 + 20 > rows || range.c2 + 4 > cols) refresh()
         listener?.onSelectionChanged(anchorR, anchorC, range)
@@ -346,6 +359,91 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
 
     // ------------------------------------------------------------------ drawing
 
+    private fun drawCellText(canvas: Canvas, s: OdsSheet, r: Int, c: Int, look: CellLook, left: Float, top: Float, right: Float, bottom: Float) {
+        val (text, numeric) = shown(s, r, c)
+        if (text.isEmpty()) return
+        setTextPaint(look, zoom)
+        val pad = 2 * dp * zoom
+        val fm = textPaint.fontMetrics
+        val align = look.align ?: if (numeric) Align.END else Align.START
+        fun xFor(line: String): Float {
+            val tw = textPaint.measureText(line)
+            return when (align) {
+                Align.START -> left + pad
+                Align.CENTER -> (left + right - tw) / 2
+                Align.END -> right - pad - tw
+            }
+        }
+        canvas.save()
+        canvas.clipRect(left, top, right, bottom)
+        if (!look.wrap && !text.contains('\n')) {
+            canvas.drawText(text, xFor(text), bottom - pad - fm.descent, textPaint)
+        } else {
+            // several lines: the cell's own line breaks, and long lines broken at spaces
+            val lines = wrapLines(text, right - left - 2 * pad, textPaint)
+            val lh = fm.descent - fm.ascent
+            val total = lines.size * lh
+            var y = (if (total <= bottom - top - 2 * pad) bottom - pad - total else top + pad) - fm.ascent
+            for (line in lines) {
+                if (y + fm.ascent > bottom) break
+                canvas.drawText(line, xFor(line), y, textPaint)
+                y += lh
+            }
+        }
+        canvas.restore()
+    }
+
+    private fun setTextPaint(look: CellLook, z: Float) {
+        textPaint.typeface = typeface(look)
+        textPaint.textSize = (look.fontSizePt ?: 10f) * (96f / 72f) * dp * z
+        textPaint.color = 0xFF000000.toInt() or (look.color ?: 0)
+        textPaint.isUnderlineText = look.underline
+    }
+
+    private fun wrapLines(text: String, width: Float, paint: Paint): List<String> {
+        val out = ArrayList<String>()
+        for (para in text.split('\n')) {
+            var rest = para
+            if (rest.isEmpty()) { out.add(""); continue }
+            while (rest.isNotEmpty() && out.size < 500) {
+                var n = paint.breakText(rest, true, width.coerceAtLeast(1f), null).coerceAtLeast(1)
+                if (n < rest.length) { val sp = rest.lastIndexOf(' ', n); if (sp > 0) n = sp + 1 }
+                out.add(rest.substring(0, n).trimEnd())
+                rest = rest.substring(n).trimStart()
+            }
+        }
+        return out
+    }
+
+    /**
+     * Height in cm that row [r] needs to show all lines of its wrapped cells, or null when it has
+     * none. For Wrap text: the row grows to fit.
+     */
+    fun neededRowHeightCm(r: Int): Float? {
+        val s = sheet ?: return null
+        val styles = s.doc.styles
+        var need: Float? = null
+        for (c in 0 until min(max(s.usedCols, 1), cols)) {
+            if (mergeOf.containsKey(key(r, c))) continue
+            val look = styles.look(s.cellStyleName(r, c))
+            val text = shown(s, r, c).first
+            if (text.isEmpty() || (!look.wrap && !text.contains('\n'))) continue
+            setTextPaint(look, 1f)
+            val pad = 2 * dp
+            val lines = wrapLines(text, colX[c + 1] - colX[c] - 2 * pad, textPaint)
+            val fm = textPaint.fontMetrics
+            val h = (lines.size * (fm.descent - fm.ascent) + 2 * pad) / (cmToDp * dp)
+            need = max(need ?: 0f, h)
+        }
+        return need
+    }
+
+    /** Row [r]'s height in cm as drawn now. */
+    fun rowHeightCm(r: Int): Float = if (r < rows) (rowY[r + 1] - rowY[r]) / (cmToDp * dp) else defaultRowCm
+
+    /** Column [c]'s width in cm as drawn now. */
+    fun columnWidthCm(c: Int): Float = if (c < cols) (colX[c + 1] - colX[c]) / (cmToDp * dp) else defaultColCm
+
     private fun typeface(look: CellLook): Typeface {
         val name = look.fontName?.lowercase() ?: ""
         val family = when {
@@ -387,41 +485,43 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
             for (c in c0..c1) {
                 val left = x(c); val right = x(c + 1)
                 if (right <= left) continue
+                if (mergeOf.containsKey(key(r, c))) continue   // drawn below, as one
                 val look = styles.look(s.cellStyleName(r, c))
                 look.background?.let {
                     fillPaint.color = 0xFF000000.toInt() or it
                     canvas.drawRect(left, top, right, bottom, fillPaint)
                 }
-                val (text, numeric) = shown(s, r, c)
-                if (text.isEmpty()) continue
-                textPaint.typeface = typeface(look)
-                textPaint.textSize = (look.fontSizePt ?: 10f) * (96f / 72f) * dp * zoom
-                textPaint.color = 0xFF000000.toInt() or (look.color ?: 0)
-                textPaint.isUnderlineText = look.underline
-                val pad = 2 * dp * zoom
-                val line = text.substringBefore('\n')
-                val tw = textPaint.measureText(line)
-                val tx = when (look.align ?: if (numeric) Align.END else Align.START) {
-                    Align.START -> left + pad
-                    Align.CENTER -> (left + right - tw) / 2
-                    Align.END -> right - pad - tw
-                }
-                val fm = textPaint.fontMetrics
-                val ty = bottom - pad - fm.descent
-                canvas.save()
-                canvas.clipRect(left, top, right, bottom)
-                canvas.drawText(line, tx, ty, textPaint)
-                canvas.restore()
+                drawCellText(canvas, s, r, c, look, left, top, right, bottom)
             }
         }
         // grid lines
         for (c in c0..c1 + 1) { val xx = x(min(c, cols)); canvas.drawLine(xx, hh, xx, height.toFloat(), gridPaint) }
         for (r in r0..r1 + 1) { val yy = y(min(r, rows)); canvas.drawLine(hw, yy, width.toFloat(), yy, gridPaint) }
+        // merged cells: one box over the grid lines inside it
+        for (m in mergeAreas) {
+            if (m.r2 < r0 || m.r1 > r1 || m.c2 < c0 || m.c1 > c1) continue
+            val l = x(m.c1); val rr = x(min(m.c2 + 1, cols)); val t = y(m.r1); val b = y(min(m.r2 + 1, rows))
+            if (rr <= l || b <= t) continue
+            val look = styles.look(s.cellStyleName(m.r1, m.c1))
+            fillPaint.color = look.background?.let { 0xFF000000.toInt() or it } ?: Color.WHITE
+            canvas.drawRect(l + 1, t + 1, rr - 1, b - 1, fillPaint)
+            drawCellText(canvas, s, m.r1, m.c1, look, l, t, rr, b)
+        }
         // cell borders from the file
         for (r in r0..r1) for (c in c0..c1) {
+            if (mergeOf.containsKey(key(r, c))) continue   // merged: its outline below
             val look = styles.look(s.cellStyleName(r, c))
             if (!(look.borderTop || look.borderBottom || look.borderLeft || look.borderRight)) continue
             val l = x(c); val rr = x(c + 1); val t = y(r); val b = y(r + 1)
+            if (look.borderTop) canvas.drawLine(l, t, rr, t, borderPaint)
+            if (look.borderBottom) canvas.drawLine(l, b, rr, b, borderPaint)
+            if (look.borderLeft) canvas.drawLine(l, t, l, b, borderPaint)
+            if (look.borderRight) canvas.drawLine(rr, t, rr, b, borderPaint)
+        }
+        for (m in mergeAreas) {
+            if (m.r2 < r0 || m.r1 > r1 || m.c2 < c0 || m.c1 > c1) continue
+            val look = styles.look(s.cellStyleName(m.r1, m.c1))
+            val l = x(m.c1); val rr = x(min(m.c2 + 1, cols)); val t = y(m.r1); val b = y(min(m.r2 + 1, rows))
             if (look.borderTop) canvas.drawLine(l, t, rr, t, borderPaint)
             if (look.borderBottom) canvas.drawLine(l, b, rr, b, borderPaint)
             if (look.borderLeft) canvas.drawLine(l, t, l, b, borderPaint)
@@ -431,7 +531,7 @@ class SheetView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = n
         val sl = x(range.c1); val sr = x(min(range.c2 + 1, cols)); val st = y(range.r1); val sb = y(min(range.r2 + 1, rows))
         if (range.rows > 1 || range.cols > 1) canvas.drawRect(sl, st, sr, sb, selFill)
         canvas.drawRect(sl, st, sr, sb, selBorder)
-        if (range.rows > 1 || range.cols > 1) {
+        if ((range.rows > 1 || range.cols > 1) && mergeOf[key(anchorR, anchorC)] != range) {
             canvas.drawRect(x(anchorC), y(anchorR), x(min(anchorC + 1, cols)), y(min(anchorR + 1, rows)), selBorder.apply { alpha = 120 })
             selBorder.alpha = 255
         }

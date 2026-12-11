@@ -74,8 +74,25 @@ class OdsSheet internal constructor(val doc: OdsDocument, val table: Element) {
         }
         walk(table)
         rows = rl; cols = cl; rowTotal = r; colTotal = c
+        mergeList = null
         computeUsed()
     }
+
+    private var mergeList: List<CellRange>? = null
+
+    /** Merged cell areas (a cell spanning several columns / rows), top-left first. */
+    val merges: List<CellRange>
+        get() = mergeList ?: buildList {
+            for (row in rows) for (cs in cellSpans(row)) {
+                if (cs.el.localName != "table-cell") continue
+                val cSpan = repeat(cs.el, "number-columns-spanned")
+                val rSpan = repeat(cs.el, "number-rows-spanned")
+                if (cSpan > 1 || rSpan > 1) add(CellRange(row.start, cs.start, row.start + rSpan - 1, cs.start + cSpan - 1))
+            }
+        }.also { mergeList = it }
+
+    /** The merged area that [r], [c] is part of, or null. */
+    fun mergeAt(r: Int, c: Int): CellRange? = merges.firstOrNull { r in it.r1..it.r2 && c in it.c1..it.c2 }
 
     private fun sat(a: Int, b: Int): Int = (a.toLong() + b).coerceAtMost(MAX_LOGICAL.toLong()).toInt()
 
@@ -250,6 +267,24 @@ class OdsSheet internal constructor(val doc: OdsDocument, val table: Element) {
         ensureColumns(c + 1)
         val rowEl = ensureRow(r)
         val el = ensureCellInRow(rowEl, c)
+        reindex()
+        return el
+    }
+
+    /** The column element of column [c] alone (a repeated one is split around it). */
+    internal fun columnElement(c: Int): Element {
+        ensureColumns(c + 1)
+        val sp = find(cols, c, { it.start }, { it.count })!!
+        val el = split(sp.el, sp.start, sp.count, c, "number-columns-repeated")
+        reindex()
+        return el
+    }
+
+    /** The row element of row [r] alone. */
+    internal fun rowElement(r: Int): Element {
+        require(r in 0 until MAX_ROWS) { "Row outside the sheet" }
+        ensureColumns(1)
+        val el = ensureRow(r)
         reindex()
         return el
     }

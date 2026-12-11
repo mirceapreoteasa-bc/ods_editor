@@ -71,6 +71,23 @@ class LibreOfficeOdtTableTest {
         cells.forEachIndexed { i, p -> n.setRuns(p, listOf(TextRun("r${i / 4 + 1}c${i % 4 + 1}", n.paragraphLook(p)))) }
         File("$path.newtable.odt").writeBytes(n.save())
 
+        // lists: three new paragraphs numbered, the middle one deeper; the sample's bullets become numbers
+        val l = OdtDocument.load(File(path).readBytes())
+        var last = l.paragraphs.first { l.text(it) == "Last line." }
+        val added = listOf("one", "two", "three").map { t -> l.insertAfter(last, listOf(TextRun(t, l.paragraphLook(last)))).also { last = it } }
+        l.setList(added.map { l.paragraphOf(it.el)!! }, ListKind.NUMBER)
+        l.changeListLevel(listOf(l.paragraphs.first { l.text(it) == "two" }), deeper = true)
+        l.paragraphs.firstOrNull { it.listMark == "•" }?.let { l.setList(listOf(it), ListKind.NUMBER) }
+        File("$path.lists.odt").writeBytes(l.save())
+
+        // a picture (a drawn PNG) after "Last line."
+        val img = java.awt.image.BufferedImage(400, 300, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        img.createGraphics().apply { color = java.awt.Color(0x2E7D32); fillRect(0, 0, 400, 300); color = java.awt.Color.YELLOW; fillOval(100, 50, 200, 200) }
+        val png = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(img, "png", it) }.toByteArray()
+        val pd = OdtDocument.load(File(path).readBytes())
+        pd.insertPicture(pd.paragraphs.first { pd.text(it) == "Last line." }, png, "image/png", 8.0, 6.0)
+        File("$path.picture.odt").writeBytes(pd.save())
+
         val merged = System.getenv("ODT_MERGED") ?: return
         val m = OdtDocument.load(File(merged).readBytes())
         val row = m.insertTableRow(m.paragraphs.first { m.text(it) == "b2" }, below = true)!!   // inside "tall"

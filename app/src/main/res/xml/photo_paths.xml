@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Taking a photo: the camera app writes it here, ods_editor reads it and puts it in the document -->
+<paths>
+    <cache-path name="photos" path="photos/" />
+</paths>
