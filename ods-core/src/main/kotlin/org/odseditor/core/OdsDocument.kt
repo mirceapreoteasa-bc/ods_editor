@@ -14,10 +14,6 @@ import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.time.LocalDateTime
-import java.util.zip.CRC32
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 
 /** Look of a new spreadsheet, from the Settings page. */
 data class NewDocDefaults(
@@ -388,73 +384,27 @@ class OdsDocument private constructor(
 
     /** The package as .ods bytes. Clears [modified]. */
     fun save(): ByteArray {
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zip ->
-            val mimetype = (entries["mimetype"] ?: MIME_ODS.toByteArray(Charsets.US_ASCII))
-            zip.putNextEntry(ZipEntry("mimetype").apply {
-                method = ZipEntry.STORED
-                size = mimetype.size.toLong()
-                compressedSize = mimetype.size.toLong()
-                crc = CRC32().also { it.update(mimetype) }.value
-            })
-            zip.write(mimetype)
-            zip.closeEntry()
-            for ((name, bytes) in entries) {
-                if (name == "mimetype") continue
-                val data = when (name) {
-                    "content.xml" -> Xml.serialize(content)
-                    "styles.xml" -> stylesXml?.let { Xml.serialize(it) } ?: bytes
-                    else -> bytes
-                }
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(data)
-                zip.closeEntry()
+        val bytes = OdfPackage.write(entries, MIME_ODS) { name ->
+            when (name) {
+                "content.xml" -> Xml.serialize(content)
+                "styles.xml" -> stylesXml?.let { Xml.serialize(it) }
+                else -> null
             }
         }
         modified = false
-        return out.toByteArray()
+        return bytes
     }
 
     companion object {
-        const val MIME_ODS = "application/vnd.oasis.opendocument.spreadsheet"
-        const val MIME_ODT = "application/vnd.oasis.opendocument.text"
-        const val MAX_ENTRY_BYTES = 48L * 1024 * 1024
-        const val MAX_TOTAL_BYTES = 160L * 1024 * 1024
-        const val MAX_ENTRIES = 5_000
+        const val MIME_ODS = OdfPackage.MIME_ODS
+        const val MIME_ODT = OdfPackage.MIME_ODT
         const val MAX_UNDO = 30
 
         fun load(bytes: ByteArray): OdsDocument {
-            val entries = LinkedHashMap<String, ByteArray>()
-            var total = 0L
-            try {
-                ZipInputStream(ByteArrayInputStream(bytes)).use { zin ->
-                    while (true) {
-                        val e = zin.nextEntry ?: break
-                        if (entries.size >= MAX_ENTRIES) throw OdsFormatException("Too many parts in the file")
-                        if (e.name.contains("..") || e.name.startsWith("/")) throw OdsFormatException("Bad part name ${e.name}")
-                        val buf = ByteArrayOutputStream()
-                        val chunk = ByteArray(32 * 1024)
-                        var size = 0L
-                        while (true) {
-                            val n = zin.read(chunk)
-                            if (n < 0) break
-                            size += n; total += n
-                            if (size > MAX_ENTRY_BYTES) throw OdsFormatException("${e.name} is too large to open on a phone")
-                            if (total > MAX_TOTAL_BYTES) throw OdsFormatException("The file is too large to open on a phone")
-                            buf.write(chunk, 0, n)
-                        }
-                        entries[e.name] = buf.toByteArray()
-                    }
-                }
-            } catch (e: OdsFormatException) {
-                throw e
-            } catch (e: Exception) {
-                throw OdsFormatException("Not a readable .ods file (${e.message ?: e.javaClass.simpleName})")
-            }
-            if (entries.isEmpty()) throw OdsFormatException("Not an .ods file: it is not a zip package")
+            val entries = OdfPackage.read(bytes)
             val mime = entries["mimetype"]?.toString(Charsets.US_ASCII)?.trim()
             if (mime == MIME_ODT || mime == "application/vnd.oasis.opendocument.text-template")
-                throw OdsFormatException("This is a text document (.odt). Text documents come in the next version.")
+                throw OdsFormatException("This is a text document (.odt). Open it as a text document.")
             if (mime != null && !mime.startsWith(MIME_ODS))
                 throw OdsFormatException("Not a spreadsheet ($mime)")
             val contentBytes = entries["content.xml"] ?: throw OdsFormatException("No content.xml: not an OpenDocument file")
@@ -520,7 +470,35 @@ internal object Templates {
 <office:document-meta xmlns:office="${Ns.OFFICE}" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>ods_editor for Android</meta:generator></office:meta></office:document-meta>
 """
 
-    fun manifest() = """<?xml version="1.0" encoding="UTF-8"?>
-<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${OdsDocument.MIME_ODS}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>
+    fun manifest(mime: String = OdsDocument.MIME_ODS) = """<?xml version="1.0" encoding="UTF-8"?>
+<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="$mime"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>
 """
+
+    // ------------------------------------------------------------------ text documents
+
+    fun textContent(d: NewDocDefaults) = """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content $NS office:version="1.3"><office:font-face-decls>${fontDecl(d.fontName)}</office:font-face-decls><office:automatic-styles/><office:body><office:text><text:sequence-decls><text:sequence-decl text:display-outline-level="0" text:name="Illustration"/><text:sequence-decl text:display-outline-level="0" text:name="Table"/><text:sequence-decl text:display-outline-level="0" text:name="Text"/><text:sequence-decl text:display-outline-level="0" text:name="Drawing"/><text:sequence-decl text:display-outline-level="0" text:name="Figure"/></text:sequence-decls><text:p text:style-name="Standard"/></office:text></office:body></office:document-content>
+"""
+
+    fun textStyles(d: NewDocDefaults): String {
+        val color = StyleBook.hex(d.textColor)
+        val size = StyleBook.ptText(d.fontSizePt)
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<office:document-styles $NS office:version="1.3"><office:font-face-decls>${fontDecl(d.fontName)}</office:font-face-decls><office:styles><style:default-style style:family="paragraph"><style:paragraph-properties style:tab-stop-distance="1.251cm" style:writing-mode="page"/><style:text-properties style:font-name="${esc(d.fontName)}" fo:font-size="$size" style:font-size-asian="$size" style:font-size-complex="$size" fo:color="$color" fo:language="en" fo:country="CA"/></style:default-style>${paragraphStyles()}</office:styles><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21.001cm" fo:page-height="29.7cm" style:print-orientation="portrait" fo:margin-top="2cm" fo:margin-bottom="2cm" fo:margin-left="2cm" fo:margin-right="2cm" style:writing-mode="lr-tb"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"/></office:master-styles></office:document-styles>
+"""
+    }
+
+    private fun paragraphStyles() = ParaKind.entries.joinToString("") { styleXml(it) }
+
+    private fun styleXml(k: ParaKind): String = when (k) {
+        ParaKind.NORMAL -> """<style:style style:name="Standard" style:family="paragraph" style:class="text"><style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0.212cm"/></style:style>"""
+        ParaKind.TITLE -> """<style:style style:name="Title" style:family="paragraph" style:parent-style-name="Standard" style:next-style-name="Standard" style:class="chapter"><style:paragraph-properties fo:text-align="center" fo:margin-top="0.423cm" fo:margin-bottom="0.212cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="28pt" fo:font-weight="bold" style:font-size-asian="28pt" style:font-weight-asian="bold" style:font-size-complex="28pt" style:font-weight-complex="bold"/></style:style>"""
+        else -> {
+            val pct = when (k.level) { 1 -> "130%"; 2 -> "115%"; else -> "101%" }
+            """<style:style style:name="${k.styleName}" style:display-name="${k.label}" style:family="paragraph" style:parent-style-name="Standard" style:next-style-name="Standard" style:default-outline-level="${k.level}" style:class="text"><style:paragraph-properties fo:margin-top="0.423cm" fo:margin-bottom="0.212cm" fo:keep-with-next="always"/><style:text-properties fo:font-size="$pct" fo:font-weight="bold" style:font-size-asian="$pct" style:font-weight-asian="bold" style:font-size-complex="$pct" style:font-weight-complex="bold"/></style:style>"""
+        }
+    }
+
+    /** One paragraph style, wrapped in an element that declares the namespaces. */
+    fun paragraphStyleXml(k: ParaKind) = "<r $NS>${styleXml(k)}</r>"
 }

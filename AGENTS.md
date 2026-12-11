@@ -1,6 +1,6 @@
 # ods_editor — agent notes
 
-Android editor for OpenDocument spreadsheets (`.ods`); text documents (`.odt`) come next.
+Android editor for OpenDocument spreadsheets (`.ods`) and text documents (`.odt`).
 Design: hand sketches in `docs/sketches/` (main toolbar, Settings page), changed since:
 Color/Bold/Size/Italic live in the Font button menu; their places hold Insert row and
 Insert column; the Size place holds **Undo**. The sketch's Italic place holds
@@ -20,8 +20,16 @@ Two modules:
   - `formula/` — `Syntax` (user form `=SUM(A1:B2)` <-> file form `of:=SUM([.A1:.B2])`),
     `Parser`, `Evaluator` (~150 functions, list in `FunctionList`). Unknown functions and
     named ranges keep the value saved in the file.
+  - `OdtDocument` — text documents, same idea: only edited paragraphs are rewritten. A paragraph
+    is a list of `TextRun`s (text + `TextLook` + the span style names it came from); pictures,
+    fields, notes, bookmarks are one `\uFFFC` run each and are moved back untouched. New looks
+    become automatic text styles `TW1`..., alignment `PW1`...; Heading/Title styles are added to
+    styles.xml only when missing. `Runs` = split / restyle / replace helpers. `OdfPackage` = zip
+    read/write shared by both document kinds.
 - `app` — Android UI, XML layout + Kotlin views, package `org.odseditor.app`,
-  minSdk 26 / targetSdk 35, one APK for all phones. `SheetView` draws the grid.
+  minSdk 26 / targetSdk 35, one APK for all phones. `SheetView` draws the grid; `TextPane`
+  shows a text document as one view per paragraph and swaps in an edit box for the tapped one.
+  In text mode Insert row / Insert column / Formula become **Paragraph** / **Insert** / **Find**.
 
 ## Build & test
 
@@ -29,6 +37,7 @@ Two modules:
 ./gradlew :ods-core:test            # unit tests
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
 ODS_SAMPLE=/path/x.ods ODS_SAMPLE_OUT=/path/y.ods ./gradlew :ods-core:test   # real LibreOffice file test
+ODT_SAMPLE=/path/x.odt ODT_SAMPLE_OUT=/path/y.odt ./gradlew :ods-core:test   # same for text documents
 ```
 
 Check saved files with LibreOffice: `soffice --headless --convert-to csv y.ods`.
@@ -54,7 +63,7 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 14:46 (3.4 MB), copies
-  `ods_editor-debug-20261210-1446.apk`. Installed on the Armor 30 Pro (keeps clear of the status bar,
-  landscape: buttons in a side panel, 5 rows of 3). Not on the BV5200 Pro. Pinch zoom and two-finger scroll confirmed working by the user.
+- `release/ods_editor-debug.apk`: 2026-12-10 17:23 (3.6 MB), copies
+  `ods_editor-debug-20261210-1723.apk`. .odt editing + safer Back. Installed on the Armor 30 Pro (17:24;
+  user checked: Back steps work; on 17:13 Backspace-join and pinch zoom on .odt). The BV5200 Pro has 14:46.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.

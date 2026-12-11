@@ -1,0 +1,52 @@
+package org.odseditor.core
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+/**
+ * Edits a real LibreOffice text document. Runs only when ODT_SAMPLE names one (made by
+ * LibreOffice from a small HTML page: heading, bold/italic, link, picture, two lists, a table);
+ * writes ODT_SAMPLE_OUT for LibreOffice to read back.
+ */
+class LibreOfficeOdtTest {
+    @Test
+    fun editRealTextFile() {
+        val path = System.getenv("ODT_SAMPLE")
+        assumeTrue(path != null && File(path).exists())
+        val d = OdtDocument.load(File(path!!).readBytes())
+        for (p in d.paragraphs) println("[${p.listMark ?: ""}|${p.place ?: ""}|h${p.headingLevel}] " + d.runs(p).joinToString(" | ") {
+            (if (it.isObject) it.label else it.text) + (if (it.look.bold) "{b}" else "") + (if (it.look.italic) "{i}" else "") + (if (it.linkId >= 0) "{a}" else "")
+        })
+        val plot = d.paragraphs.first { d.text(it).startsWith("Plot") }
+        // "measured" turns bold and red; the rest stays as it was
+        val runs = d.runs(plot).flatMap { r ->
+            val i = r.text.indexOf("measured")
+            if (i < 0 || r.isObject) listOf(r) else listOf(
+                r.copy(text = r.text.substring(0, i)),
+                r.copy(text = "measured", look = r.look.copy(bold = true, color = 0xCC0000)),
+                r.copy(text = r.text.substring(i + 8)),
+            )
+        }
+        d.setRuns(plot, runs)
+        // Enter in the middle of the first bullet
+        val fir = d.paragraphs.first { d.text(it) == "Douglas fir" }
+        val look = d.paragraphLook(fir)
+        d.setRuns(fir, listOf(TextRun("Douglas", look)))
+        d.insertAfter(fir, listOf(TextRun("fir (split)", look)))
+        // a new heading after the table, centred
+        val last = d.paragraphs.first { d.text(it) == "Last line." }
+        val h = d.setKind(last, ParaKind.H2)
+        d.setAlign(h, ParaAlign.CENTER)
+        // table cell edited
+        val cell = d.paragraphs.first { d.text(it) == "12" }
+        d.setRuns(cell, listOf(TextRun("13", d.paragraphLook(cell))))
+        val pic = d.paragraphs.first { d.text(it).startsWith("Picture") }
+        assertTrue(d.runs(pic).any { it.label == "[picture]" })
+        d.setRuns(pic, d.runs(pic).map { if (it.text.startsWith(" end")) it.copy(text = " end, edited.") else it })
+        File(System.getenv("ODT_SAMPLE_OUT") ?: "$path.out.odt").writeBytes(d.save())
+        assertEquals(false, d.modified)
+    }
+}

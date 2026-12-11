@@ -52,6 +52,7 @@
 
     <!-- input bar: cell name, contents, OK -->
     <LinearLayout
+        android:id="@+id/inputBar"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#FFFFFF"
@@ -95,6 +96,23 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1" />
+
+    <!-- text documents (.odt): paragraphs in a scrolling page -->
+    <org.odseditor.app.DocScrollView
+        android:id="@+id/docScroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#FFFFFF"
+        android:fillViewport="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/docBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </org.odseditor.app.DocScrollView>
 </LinearLayout>
 
 <FrameLayout
