@@ -11,3 +11,6 @@ build/
 /release/
 # LibreOffice lock files
 .~lock.*#
+
+# local facts (phone serials, folders): kept out of the public repo
+AGENTS.local.md

@@ -87,12 +87,11 @@ two-finger scroll must be tried on a real phone.
 
 - Buttons: yellow with red border (file buttons) or navy with violet border and yellow text.
 - Plain wording in explanations. Commit and push only when asked.
-- Phones over adb: Armor 30 Pro (Android 15, two displays:
-  `screencap -p -d <display id, see AGENTS.local.md>`), BV5200 Pro (Android 12,
-  PIN-locked: never enter the PIN). Ask before installing on a phone.
-- Installers: newest in `release/`, older in `release/archive/`; copies to
-  the installer folders in `AGENTS.local.md` as
-  `ods_editor-debug-<yyyyMMdd-HHmm>.apk`.
+- Phones over adb: Armor 30 Pro (Android 15, two displays: screenshots need the display id),
+  BV5200 Pro (Android 12, PIN-locked: never enter the PIN), Active 8 Pro. Serials, display id
+  and installer folders are in `AGENTS.local.md` (not in git). Ask before installing on a phone.
+- Installers: newest in `release/`, older in `release/archive/`; copies to the two installer
+  folders named in `AGENTS.local.md` as `ods_editor-debug-<yyyyMMdd-HHmm>.apk`.
 
 ## Build & Installer Freshness Rules
 - After changing source, compare with the newest APK in `release/`; if older, say so and
