@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private fun offerRecovery(info: Recovery.Info, then: () -> Unit) {
         offeringRecovery = true
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(info.time))
-        AlertDialog.Builder(this).setTitle("Unsaved changes found")
+        Ui.Builder(this).setTitle("Unsaved changes found")
             .setMessage("ods_editor was closed while ${info.name} had changes that were not saved.\n\nKept copy from $time.")
             .setCancelable(false)
             .setPositiveButton("Recover") { _, _ ->
@@ -177,7 +177,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 then()
             }
             .setNegativeButton("Discard") { _, _ ->
-                AlertDialog.Builder(this).setTitle("Discard the changes?")
+                Ui.Builder(this).setTitle("Discard the changes?")
                     .setMessage("The unsaved changes to ${info.name} will be gone.")
                     .setPositiveButton("Discard") { _, _ -> offeringRecovery = false; dropRecoveryCopy(); then() }
                     .setNegativeButton("Back") { _, _ -> offerRecovery(info, then) }
@@ -425,7 +425,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private fun startEditing() {
         if (!Session.format.writable) {
-            AlertDialog.Builder(this).setTitle("Read only")
+            Ui.Builder(this).setTitle("Read only")
                 .setMessage("${Session.format.label}: the app does not change these files, so the data in them stays as BAF_cap wrote it.\n\nUse Save As to keep a copy (.txt, .odt, .docx, ...) and edit that.")
                 .setPositiveButton("Save As") { _, _ -> saveAs() }
                 .setNegativeButton("Cancel", null).show()
@@ -449,7 +449,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             onSelectionChanged(sheetView.anchorR, sheetView.anchorC, sheetView.range)
         }
         if (modifiedNow) {
-            AlertDialog.Builder(this).setTitle("Stop editing")
+            Ui.Builder(this).setTitle("Stop editing")
                 .setMessage("Save the changes now?")
                 .setPositiveButton("Save") { _, _ -> stop(); save() }
                 .setNeutralButton("Not now") { _, _ -> stop() }
@@ -550,7 +550,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             setPadding(m, Ui.dp(this@MainActivity, 8f).toInt(), m, 0)
             addView(e)
         }
-        val d = AlertDialog.Builder(this).setTitle(title).setMessage("Centimetres (the default column is 2.26, the default row 0.45)").setView(box)
+        val d = Ui.Builder(this).setTitle(title).setMessage("Centimetres (the default column is 2.26, the default row 0.45)").setView(box)
             .setPositiveButton("OK") { _, _ ->
                 val v = e.text.toString().replace(',', '.').toDoubleOrNull()
                 if (v == null || v < 0.1 || v > 50) toast("Type a size between 0.1 and 50 cm") else then(v)
@@ -572,7 +572,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     setPadding(m, Ui.dp(this@MainActivity, 8f).toInt(), m, 0)
                     addView(e)
                 }
-                val d = AlertDialog.Builder(this).setTitle("Rename sheet").setView(box)
+                val d = Ui.Builder(this).setTitle("Rename sheet").setView(box)
                     .setPositiveButton("OK") { _, _ ->
                         val n = e.text.toString().trim()
                         val problem = doc.sheetNameProblem(n, i)
@@ -586,7 +586,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 d.show()
             } else {
                 if (doc.sheets.size == 1) { toast("A spreadsheet keeps at least one sheet"); return@choose }
-                AlertDialog.Builder(this).setTitle("Delete sheet $name?")
+                Ui.Builder(this, navy = setOf("Cancel")).setTitle("Delete sheet $name?")
                     .setMessage("Its cells go too. Formulas on other sheets that use it show #REF!. Undo brings it back.")
                     .setPositiveButton("Delete") { _, _ ->
                         doc.deleteSheet(i)
@@ -911,7 +911,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                         is java.io.FileNotFoundException -> "The file is not there any more (moved or deleted)."
                         else -> e.message ?: e.toString()
                     }
-                    AlertDialog.Builder(this).setTitle("Could not open").setMessage(msg)
+                    Ui.Builder(this).setTitle("Could not open").setMessage(msg)
                         .setPositiveButton("OK", null)
                         .setNeutralButton("Remove from Recent") { _, _ -> prefs.removeRecent(uri) }
                         .show()
@@ -930,7 +930,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private fun withLossNote(format: DocFormat, then: () -> Unit) {
         val note = Formats.lossNote(format)
         if (note == null || format in Session.noted) { then(); return }
-        AlertDialog.Builder(this).setTitle("Save as .${format.ext}")
+        Ui.Builder(this).setTitle("Save as .${format.ext}")
             .setMessage(note + "\n\nTo keep everything, use Save As and pick ." + (if (textMode) "odt" else "ods") + ".")
             .setPositiveButton("Save") { _, _ -> Session.noted.add(format); then() }
             .setNegativeButton("Cancel", null).show()
@@ -970,7 +970,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 }.onFailure { e ->
                     txt?.markModified() ?: sheetDoc?.markModified()
                     updateStatus()
-                    AlertDialog.Builder(this).setTitle("Could not save")
+                    Ui.Builder(this).setTitle("Could not save")
                         .setMessage("${e.message ?: e}\n\nThis can happen with files opened from another app. Use Save As to pick a place.")
                         .setPositiveButton("Save As") { _, _ -> saveAs() }
                         .setNegativeButton("Cancel", null).show()
@@ -983,7 +983,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private fun confirmDiscard(exiting: Boolean = false, then: () -> Unit) {
         if (textMode) pane.commit()
         if (!modifiedNow) { then(); return }
-        AlertDialog.Builder(this).setTitle(if (exiting) "Exit" else "Unsaved changes")
+        Ui.Builder(this).setTitle(if (exiting) "Exit" else "Unsaved changes")
             .setMessage("${Session.name} has changes that are not saved.")
             .setPositiveButton("Save") { _, _ ->
                 if (Session.uri == null || !Session.format.writable) { saveAs(); toast("Save it first, then try again") } else save(then)
@@ -1251,7 +1251,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             addView(column("Rows", rows), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(column("Columns", cols), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        AlertDialog.Builder(this).setTitle("New table").setView(box)
+        Ui.Builder(this).setTitle("New table").setView(box)
             .setPositiveButton("Insert") { _, _ ->
                 val r = rows.value; val c = cols.value
                 pane.tableChange { Session.text!!.insertTable(it, r, c) }?.let { toast("Table $r × $c inserted (Undo takes it back)") }
@@ -1295,7 +1295,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val with = EditText(this).apply { hint = "Replace with (for Replace all)"; setSingleLine() }
         box.addView(what)
         if (Session.editing) box.addView(with)
-        val b = AlertDialog.Builder(this).setTitle("Find").setView(box)
+        val b = Ui.Builder(this).setTitle("Find").setView(box)
             .setPositiveButton("Find next") { _, _ ->
                 lastFind = what.text.toString()
                 if (!pane.findNext(lastFind)) toast("Not found: $lastFind")

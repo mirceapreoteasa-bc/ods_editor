@@ -48,7 +48,7 @@ class Dictation(
             setPadding(pad, pad / 2, pad, 0)
             addView(state); addView(heard)
         }
-        dialog = AlertDialog.Builder(a).setTitle("Record")
+        dialog = Ui.Builder(a).setTitle("Record")
             .setView(box)
             .setCancelable(false)
             .setPositiveButton("Done") { _, _ -> finish() }

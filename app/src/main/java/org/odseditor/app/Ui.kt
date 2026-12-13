@@ -22,8 +22,16 @@ object Ui {
     const val RED = 0xFFD32F2F.toInt()
     const val NAVY = 0xFF1A237E.toInt()
     const val VIOLET = 0xFF8E24AA.toInt()
+    const val LIME = 0xFFC6FF00.toInt()
+    const val DARK_RED = 0xFFB71C1C.toInt()
+    const val BLUE = 0xFF1E88E5.toInt()
 
-    enum class Kind { YELLOW_RED, NAVY_VIOLET, ACTIVE }
+    /**
+     * YELLOW_RED = file buttons, NAVY_VIOLET = other commands, ACTIVE = "switched on",
+     * STOP = Cancel / Discard / Delete (yellow on dark red, blue border),
+     * GO = OK / Save / Done (dark blue on lime, dark blue border).
+     */
+    enum class Kind { YELLOW_RED, NAVY_VIOLET, ACTIVE, STOP, GO }
 
     /** Android 15 draws apps under the status bar and keyboard: pad the page clear of both. */
     fun keepClearOfBars(a: Activity) {
@@ -48,19 +56,29 @@ object Ui {
         cornerRadius = dp(a, 6f)
     }
 
-    fun style(b: Button, kind: Kind) {
-        val a = b.context as Activity
+    fun style(b: Button, kind: Kind) = styleOn(b.context as Activity, b, kind)
+
+    fun styleOn(a: Activity, b: Button, kind: Kind) {
         val (fill, stroke, text) = when (kind) {
             Kind.YELLOW_RED -> Triple(YELLOW, RED, Color.BLACK)
             Kind.NAVY_VIOLET -> Triple(NAVY, VIOLET, YELLOW)
             // "switched on" (Select ON, Start Editing while editing): yellow on navy frame
             Kind.ACTIVE -> Triple(YELLOW, NAVY, NAVY)
+            Kind.STOP -> Triple(DARK_RED, BLUE, YELLOW)
+            Kind.GO -> Triple(LIME, NAVY, NAVY)
         }
-        val pressed = shape(a, if (kind == Kind.NAVY_VIOLET) VIOLET else 0xFFFFC107.toInt(), stroke, 3f)
+        val pressedFill = when (kind) {
+            Kind.NAVY_VIOLET -> VIOLET
+            Kind.STOP -> RED
+            Kind.GO -> 0xFF76FF03.toInt()
+            else -> 0xFFFFC107.toInt()
+        }
+        val pressed = shape(a, pressedFill, stroke, 3f)
         b.background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), shape(a, fill, stroke, if (kind == Kind.ACTIVE) 4f else 3f))
         }
+        b.backgroundTintList = null
         b.setTextColor(text)
         b.isAllCaps = false
         b.setTypeface(b.typeface, Typeface.BOLD)
@@ -78,11 +96,39 @@ object Ui {
             setOnClickListener(onClick)
         }
 
+    /** Which look a dialog's bottom button gets, from its label. */
+    fun kindFor(label: String): Kind = when (label) {
+        "Cancel", "Discard", "Delete", "Not now", "Don't save" -> Kind.STOP
+        "OK", "Save", "Done", "Recover", "Insert", "Find next" -> Kind.GO
+        "Save As" -> Kind.YELLOW_RED
+        else -> Kind.NAVY_VIOLET
+    }
+
+    /** Gives the bottom buttons of a shown dialog the house looks (never plain text). */
+    fun styleButtons(d: AlertDialog, navy: Set<String> = emptySet()) {
+        val a = d.context.let { generateSequence(it) { c -> (c as? android.content.ContextWrapper)?.baseContext }.firstOrNull { c -> c is Activity } } as? Activity ?: return
+        for (which in intArrayOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_POSITIVE)) {
+            val b = d.getButton(which) ?: continue
+            if (b.visibility != View.VISIBLE) continue
+            val label = b.text.toString()
+            styleOn(a, b, if (label in navy) Kind.NAVY_VIOLET else kindFor(label))
+            val h = dp(a, 10f).toInt()
+            b.setPadding(h, 0, h, 0)
+            b.minHeight = dp(a, 46f).toInt(); b.minimumHeight = b.minHeight
+            (b.layoutParams as? ViewGroup.MarginLayoutParams)?.let { it.marginStart = dp(a, 6f).toInt(); b.layoutParams = it }
+        }
+    }
+
+    /** AlertDialog.Builder whose dialogs come with house-style buttons ([navy]: labels to keep NAVY). */
+    class Builder(ctx: Activity, private val navy: Set<String> = emptySet()) : AlertDialog.Builder(ctx) {
+        override fun create(): AlertDialog = super.create().also { d -> d.setOnShowListener { styleButtons(d, navy) } }
+    }
+
     /** A dialog listing big buttons, one per choice. */
     fun choose(a: Activity, title: String, items: List<String>, kind: Kind = Kind.NAVY_VIOLET, onPick: (Int) -> Unit): AlertDialog {
         val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(a, 12f).toInt(), dp(a, 4f).toInt(), dp(a, 12f).toInt(), dp(a, 4f).toInt()) }
         val scroll = ScrollView(a).apply { addView(box) }
-        val dlg = AlertDialog.Builder(a).setTitle(title).setView(scroll).setNegativeButton("Cancel", null).create()
+        val dlg = Builder(a).setTitle(title).setView(scroll).setNegativeButton("Cancel", null).create()
         items.forEachIndexed { i, s ->
             box.addView(button(a, s, kind) { dlg.dismiss(); onPick(i) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(a, if (landscape(a)) 40f else 50f).toInt()).apply {
                 topMargin = dp(a, if (landscape(a)) 3f else 5f).toInt()
@@ -103,7 +149,7 @@ object Ui {
     fun pickColor(a: Activity, title: String, none: String?, onPick: (Int?) -> Unit) {
         val grid = GridLayout(a).apply { columnCount = 5; setPadding(dp(a, 12f).toInt(), dp(a, 8f).toInt(), dp(a, 12f).toInt(), 0) }
         val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; addView(grid) }
-        val dlg = AlertDialog.Builder(a).setTitle(title).setView(box).setNegativeButton("Cancel", null).create()
+        val dlg = Builder(a).setTitle(title).setView(box).setNegativeButton("Cancel", null).create()
         val size = dp(a, 52f).toInt()
         for (c in PALETTE) {
             val v = View(a).apply {
@@ -123,7 +169,7 @@ object Ui {
     }
 
     fun message(a: Activity, title: String, text: String) {
-        AlertDialog.Builder(a).setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
+        Builder(a).setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
     }
 
     fun label(a: Activity, text: String, sizeSp: Float = 16f) = TextView(a).apply {
