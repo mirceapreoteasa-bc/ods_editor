@@ -15,6 +15,8 @@ text (`.txt`).
   <img src="docs/screenshot-text.png" width="300" alt="A text document open in ods_editor: heading, paragraph, bullet list and a table">
 </p>
 
+**How to use it:** see the [user guide](docs/USER_GUIDE.md).
+
 ## What it does
 
 ### Spreadsheets
@@ -68,8 +70,9 @@ Use `.ods` / `.odt` to keep everything.
 
 ## Install
 
-There is no download yet: build the APK from the source (below) and install it with
-`adb install`. Android 8 (API 26) or newer, one APK for all phones.
+Download the APK from the [latest release](https://github.com/mirceapreoteasa-bc/ods_editor/releases/latest)
+and open it on the phone (steps in the [user guide](docs/USER_GUIDE.md#install)), or build
+it from the source (below). Android 8 (API 26) or newer, one APK for all phones.
 
 ## Build and test
 

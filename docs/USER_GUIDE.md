@@ -1,0 +1,282 @@
+# ods_editor user guide
+
+How to use ods_editor on an Android phone: opening files, editing spreadsheets and text
+documents, saving, and what to do when something goes wrong.
+
+**Contents:**
+[Install](#install) ·
+[The screen](#the-screen) ·
+[Opening files](#opening-files) ·
+[Spreadsheets](#spreadsheets) ·
+[Text documents](#text-documents) ·
+[Undo and Redo](#undo-and-redo) ·
+[Saving](#saving) ·
+[Unsaved changes are kept safe](#unsaved-changes-are-kept-safe) ·
+[Settings](#settings) ·
+[When something goes wrong](#when-something-goes-wrong)
+
+## Install
+
+1. On the phone, open the [latest release](https://github.com/mirceapreoteasa-bc/ods_editor/releases/latest)
+   and download the `.apk` file.
+2. Open the downloaded file. Android asks you to allow installing apps from your browser or
+   file manager: allow it for this install.
+3. Tap **Install**, then **Open**.
+
+Android 8 or newer.
+
+## The screen
+
+<img src="screenshot-sheet.png" width="300" align="right" alt="ods_editor with a spreadsheet open">
+
+- **Toolbar**: 15 buttons in three rows. Yellow buttons with a red border work on files
+  (Open, Save, Save As, Exit, Settings). Navy buttons edit the document; they are greyed out
+  until you press **Start Editing**.
+- **Status line** under the toolbar: `VIEW ONLY` or `EDITING`, then details, then the file
+  name. A `*` after the name means there are changes that are not saved yet.
+- **Spreadsheets** also show the sheet tabs, the cell name (`A1`) with the input box and
+  **OK**, and the grid.
+- **Text documents** show the page. Three buttons change there: **Insert row** becomes
+  **Paragraph**, **Insert column** becomes **Insert**, and **Formula** becomes **Find**.
+
+Turning the phone sideways works too: the toolbar gets shorter buttons.
+
+<br clear="right">
+
+## Opening files
+
+Press **Open**:
+
+- **File explorer**: Android's file picker. Pick any file the app can open.
+- **Recent**: the last 15 files you opened, newest first.
+- **New ods**: a new, empty spreadsheet (uses the defaults from Settings).
+- **New odt**: a new, empty text document.
+
+You can also open a file from a file manager or an email: choose **Open with → ods_editor**.
+
+Files the app opens:
+
+| Kind | Files |
+|---|---|
+| Spreadsheets | `.ods`, `.xlsx`, `.xls` |
+| Text documents | `.odt`, `.docx`, `.doc`, `.txt` |
+| Read only | `.dat` (text data files: shown, never changed; use **Save As** to make a copy you can edit) |
+
+A file always opens **VIEW ONLY**, so nothing changes by an accidental tap. Press
+**Start Editing** to make changes, and **Stop Editing** when done: if there are unsaved
+changes it asks whether to save.
+
+## Spreadsheets
+
+### Moving around
+
+- **One finger** drags the sheet. **Two fingers** also move it, and **pinch** to zoom in or out.
+- **Tap a sheet tab** to switch sheets.
+
+### Typing into cells
+
+1. Press **Start Editing**.
+2. Tap a cell. Its name and contents show next to the input box.
+3. Tap the input box (or double-tap the cell), type, and press **OK** or the keyboard's
+   Enter. Enter also moves down one cell, ready for the next value.
+
+What you type becomes:
+
+| You type | You get |
+|---|---|
+| `12.5`, `-3` | a number |
+| `25%` | a percentage |
+| `2026-12-10` | a date |
+| `13:30` | a time |
+| `TRUE`, `FALSE` | a true / false value |
+| `'007` | the text `007` (a leading `'` keeps it as text) |
+| anything else | text |
+
+### Formulas
+
+Start with `=`, as in LibreOffice or Excel:
+
+- `=B2*2`, `=SUM(B2:B10)`, `=AVERAGE(B2:B10)`, `=IF(B4<0;"neg";"pos")`
+- Another sheet: `=Sheet2!A1`, or with spaces in the name `='My sheet'!B2`.
+- `,` or `;` both work between arguments.
+
+The **Formula** button helps:
+
+- **Most used** first (SUM, AVERAGE, IF, ROUND, COUNT, VLOOKUP, ...), then groups: Math,
+  Conditional, Statistics, Text, Date and time, Lookup, Information. Tapping a function
+  puts `NAME()` in the input box with the cursor inside the brackets.
+- **Recalculate now** works out every formula again.
+
+When **Recalculate** is ON in Settings (the normal case), formulas update after every change.
+
+### Selecting cells
+
+- **A block**: press **Select** (it shows `Select ON`), tap the first corner, then the far
+  corner. Or drag one finger over the cells. Press **Select** again to turn it off.
+- **Without the Select button**: tap a cell, then **long-press** another cell to stretch the
+  selection to it.
+- **A whole column or row**: tap its letter or number.
+- **Everything used**: tap the empty top-left corner of the grid.
+
+Font, Copy, Insert row / column work on the selection.
+
+### Copy and Paste
+
+- **Copy** copies the selected cells.
+- **Paste** puts them at the selected cell. Inside the app, formulas move along like in
+  LibreOffice (`=A1` pasted one row lower becomes `=A2`) and the formatting comes too.
+- Text copied in another app (for example a table from an email) pastes as values; tabs
+  separate the columns.
+
+### Rows and columns
+
+**Insert row** (or **Insert column**) opens a menu for the selected rows (columns):
+
+- **Insert above / below** (left / right): as many as are selected.
+- **Delete** the selected rows (columns).
+- **Row height** (column width): type a size in cm.
+
+Formulas follow the change: `=SUM(A1:A3)` grows when a row is inserted inside it.
+
+### Font and look
+
+**Font** opens a menu for the selected cells. It shows what the first cell has now:
+
+- Font name, Size, Bold, Italic
+- Text color, Background color, Cell borders (thin black, thin gray, none)
+- **Wrap text**: long text goes on several lines and the row grows to show them.
+
+### Sheets
+
+- **+ Sheet** (next to the tabs, while editing) adds a sheet.
+- **Hold a sheet tab** to **Rename** or **Delete** it. Formulas that point at the sheet
+  follow the new name; after deleting, they show `#REF!`.
+
+## Text documents
+
+<img src="screenshot-text.png" width="300" align="right" alt="ods_editor with a text document open">
+
+### Reading and moving around
+
+Scroll with one finger; **pinch** with two fingers to make the text bigger or smaller.
+
+### Editing text
+
+1. Press **Start Editing**.
+2. **Tap a paragraph**: it turns into an edit box with the keyboard.
+3. Type. **Enter** starts a new paragraph. **Backspace** at the start of a paragraph joins
+   it to the one above.
+4. Tap another paragraph to go on there.
+
+In lists, Enter on an empty item ends the list; Backspace at the start of an item first takes
+away its bullet or number.
+
+Table cells are edited the same way: tap the cell.
+
+### Paragraph
+
+**Paragraph** changes the paragraph you are in (or all selected paragraphs). A ✓ marks what
+it is now:
+
+- **Normal, Title, Heading 1–3**
+- **Bullets, Numbering, No list**; in a list, **one level deeper →** or **one level up ←**
+- **Align left, Center, Align right, Justify**
+- **Delete paragraph**
+
+### Font
+
+**Font** changes the selected words (select them in the edit box with a long press), or the
+whole paragraph when nothing is selected: Font name, Size, Bold, Italic, Underline,
+Strikethrough, Text color, Highlight color.
+
+### Insert
+
+**Insert** puts things in at the paragraph you are editing:
+
+- **Record**: speak instead of typing (see below).
+- **New paragraph below**, **Line break** (a new line inside the same paragraph).
+- **New table…**: choose the number of rows and columns.
+- **Picture from the gallery…** or **Take a photo…**: the picture goes into the document.
+- **Today's date** or **Date and time**.
+- Inside a table also: **row above / below**, **column left / right**, **delete this row /
+  column**.
+
+### Record (speech to text)
+
+1. Tap in a paragraph where the words should go.
+2. **Insert → Record**. The first time, Android asks to allow the microphone: allow it.
+3. Speak when it shows **Listening… speak now**. The words appear in the dialog as they are
+   heard, and go into the document at the end of each sentence, with a space and a capital
+   letter where needed.
+4. Keep speaking: it listens sentence after sentence. Press **Done** when finished.
+
+It stops by itself after half a minute of silence, or when you leave the app. **Undo** takes
+the words back. It uses the phone's speech recognizer (Google's on most phones) and the
+phone's language; without an internet connection it needs the language downloaded for
+offline voice typing.
+
+### Find and Replace
+
+**Find**: type a word and press **Find next**. The page scrolls to it and marks it in yellow
+(while editing, the paragraph opens with the word selected). Press **Find** again for the next
+one; upper and lower case are treated the same. While editing, **Replace all** replaces every
+place it occurs (Undo takes it back).
+
+### Selecting paragraphs, Copy and Paste
+
+- **Select**, then tap the first and the last paragraph: **Font**, **Paragraph** and
+  **Copy** then work on all of them.
+- **Copy** with words selected in the edit box copies those words; otherwise the paragraph(s).
+- **Paste** puts copied text in at the cursor. New lines in it become new paragraphs.
+
+## Undo and Redo
+
+- **Undo** takes back the last change (typing, paste, formatting, insert, delete, ...).
+  It keeps the last 30 steps. A short message says what was undone.
+- **Hold Undo** to **Redo** what was just undone.
+
+## Saving
+
+- **Save** writes the changes back to the same file, in the same format.
+- **Save As** first asks **which kind of file** (`.ods` / `.xlsx` / `.xls` for spreadsheets,
+  `.odt` / `.docx` / `.doc` / `.txt` for text), then **where** and **under which name**.
+- A **new** document has no file yet: Save opens Save As.
+
+`.ods` and `.odt` keep everything. Other formats cannot hold everything the app can show:
+the first time you save in one of them, a note says what is not kept (for example charts in
+`.xlsx`, or pictures in `.doc`), with **Save** or **Cancel**. `.txt` files keep their
+character set and line endings.
+
+**Exit** (or the phone's Back button twice) closes the app. With unsaved changes it asks:
+**Save**, **Don't save** or **Cancel**.
+
+## Unsaved changes are kept safe
+
+While a document has unsaved changes, the app keeps a copy of them every minute and whenever
+it goes to the background. If the phone closes the app (low memory, battery, a crash), the
+next start shows **Unsaved changes found**:
+
+- **Recover** brings the document back with the changes, in editing mode. Save it to keep
+  them in the file.
+- **Discard** throws the changes away (it asks once more).
+
+The copy is removed as soon as the document is saved or closed normally.
+
+## Settings
+
+- **Default font, size, font color, background, cell borders**: used for **New ods**
+  spreadsheets. Files you open keep their own look.
+- **Recalculate ON / OFF**: ON updates formulas after every change. OFF leaves them until
+  **Formula → Recalculate now** (useful for very big sheets); a newly typed formula is still
+  worked out.
+
+## When something goes wrong
+
+| Message | What to do |
+|---|---|
+| **Press Start Editing first** | The file is view only: press **Start Editing**. |
+| **Could not save** | Some apps lend a file for reading only. Use **Save As** and pick a place. |
+| **This app may no longer open this file** | Android withdrew the permission (often for files opened from another app). Open it again with **Open → File explorer**. |
+| **The file is not there any more** | It was moved or deleted. **Remove from Recent** clears it from the list. |
+| **Read only** (`.dat` files) | These are never changed. Use **Save As** to make an editable copy. |
+| **Record stopped** | Allow the microphone (phone Settings → Apps → ods_editor → Permissions), check the internet connection, or download the phone's language for offline voice typing. |
