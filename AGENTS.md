@@ -106,9 +106,12 @@ before a release-signed APK installs (different key).
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-12 18:23 (4.1 MB), copies
-  `ods_editor-debug-20261212-1823.apk`. Adds: open / save / Save As in xlsx, xls, docx, doc, txt
-  (Save As asks the format; BAF_cap .dat read only), Record (voice to text) for .odt, recovery
-  copy no longer lost while its question is open. Installed on the Armor 30 Pro, BV5200 Pro and
-  Active 8 Pro (Android 13), starts on all; Record not yet tried with a voice.
+- `release/ods_editor-debug.apk`: 2026-12-13 14:02 (4.1 MB), copies
+  `ods_editor-debug-20261213-1402.apk` (18:23 build in `release/archive/`). Adds: dialog buttons
+  look like buttons (`Ui.Builder`: Cancel / Discard red, OK / Save lime, others navy), commit
+  6cbc45d. Installed on the Armor 30 Pro, BV5200 Pro (PIN-locked, not looked at) and Active 8 Pro,
+  starts on all.
+- 2026-12-12 18:23 build added: open / save / Save As in xlsx, xls, docx, doc, txt (Save As asks
+  the format; BAF_cap .dat read only), Record (voice to text) for .odt, recovery copy no longer
+  lost while its question is open. Record not yet tried with a voice.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.
