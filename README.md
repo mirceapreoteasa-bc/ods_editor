@@ -101,3 +101,8 @@ Saved files are checked by opening them in LibreOffice, for example
 Young and changing quickly (version 0.1). Used and tested on a few rugged Android phones
 (Android 12–15) and the Android emulator. Not done yet: merging cells, cell comments,
 charts, and many of the less common number formats.
+
+## License
+
+MIT: free to use, change and share, also in other projects, as long as the copyright notice
+stays with it. See [LICENSE](LICENSE).
