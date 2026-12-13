@@ -41,6 +41,6 @@ review earlier work; build and test on the 3 phones (Armor 30 Pro, Active 8 Pro,
    question, dialog, silence stop, Done leaves the edit box open. Speak into it on the phones.
    Also fixed (old bug): the recovery copy was deleted by the 1-minute autosave while the
    "Unsaved changes found" question was still open, so Recover then failed.
-5. Built 2026-12-12 18:23, installed on the Armor 30 Pro and BV5200 Pro (Active 8 Pro not connected).
+5. Built 2026-12-12 18:23, installed on the Armor 30 Pro, BV5200 Pro and Active 8 Pro (18:38).
    Still to do there: Record with a voice, open / save the new formats on the phone.
 Test files: scratchpad samples are temporary; regenerate with soffice from the samples above.

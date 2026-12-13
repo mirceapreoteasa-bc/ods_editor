@@ -63,8 +63,7 @@ Details and next steps: `docs/WIP-2026-12-12-formats.md`. Not committed. In the 
   namespace was not declared).
 - App: Open / Save / Save As handle every format (Save As asks the format first; .dat read only).
 - Record for .odt (Insert menu, `Dictation.kt`, SpeechRecognizer): done, not yet tried with a voice.
-- Next: try on the phones (Record with a voice, open/save the new formats); install on the
-  Active 8 Pro when it is connected.
+- Next: try on the phones (Record with a voice, open/save the new formats).
 
 ## Build & test
 
@@ -101,6 +100,6 @@ two-finger scroll must be tried on a real phone.
 - `release/ods_editor-debug.apk`: 2026-12-12 18:23 (4.1 MB), copies
   `ods_editor-debug-20261212-1823.apk`. Adds: open / save / Save As in xlsx, xls, docx, doc, txt
   (Save As asks the format; BAF_cap .dat read only), Record (voice to text) for .odt, recovery
-  copy no longer lost while its question is open. Installed on the Armor 30 Pro and BV5200 Pro
-  (starts; Record not yet tried with a voice). The Active 8 Pro was not connected.
+  copy no longer lost while its question is open. Installed on the Armor 30 Pro, BV5200 Pro and
+  Active 8 Pro (Android 13), starts on all; Record not yet tried with a voice.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.
