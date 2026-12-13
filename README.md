@@ -80,6 +80,10 @@ You need JDK 17 and the Android SDK (`local.properties` with `sdk.dir=...`).
 ./gradlew :app:assembleDebug    # APK: app/build/outputs/apk/debug/app-debug.apk
 ```
 
+For a signed release APK (`./gradlew :app:assembleRelease`), copy
+`keystore.properties.example` to `keystore.properties` and fill in your own key and passwords.
+That file is never committed; without it the release APK is left unsigned.
+
 Saved files are checked by opening them in LibreOffice, for example
 `soffice --headless --convert-to csv saved.ods`.
 

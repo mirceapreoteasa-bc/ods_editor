@@ -14,3 +14,8 @@ build/
 
 # local facts (phone serials, folders): kept out of the public repo
 AGENTS.local.md
+
+# release signing: the key and its passwords never go in git
+keystore.properties
+*.jks
+*.keystore

@@ -70,6 +70,7 @@ Details and next steps: `docs/WIP-2026-12-12-formats.md`. Not committed. In the 
 ```
 ./gradlew :ods-core:test            # unit tests
 ./gradlew :app:assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:assembleRelease      # signed app-release.apk (needs keystore.properties, below)
 ODS_SAMPLE=/path/x.ods ODS_SAMPLE_OUT=/path/y.ods ./gradlew :ods-core:test   # real LibreOffice file test
 ODT_SAMPLE=/path/x.odt ODT_SAMPLE_OUT=/path/y.odt ./gradlew :ods-core:test   # same for text documents
 ODT_MERGED=/path/m.odt ...   # also edits a table with merged cells, writes m.odt.table.odt
@@ -81,6 +82,12 @@ UI checks without a phone: emulator `gcap_test` (1080 px wide, 420 dpi = same dp
 the Armor 30 Pro), `emulator -avd gcap_test -no-window`, drive with `adb -s emulator-5554
 shell input tap` + `uiautomator dump`. adb `input` has no two-finger gestures: pinch and
 two-finger scroll must be tried on a real phone.
+
+Release signing: `keystore.properties` at the project root (not in git, filled in by the user;
+layout in `keystore.properties.example`) names the key `~/keys/ods_editor-release.jks`, alias
+`ods_editor`, certificate `CN=ods_editor`. Never read, print or ask for the passwords. Without the
+file, release builds come out unsigned. Phones with the debug build must uninstall it once
+before a release-signed APK installs (different key).
 
 ## House rules (same as BAF_cap)
 
