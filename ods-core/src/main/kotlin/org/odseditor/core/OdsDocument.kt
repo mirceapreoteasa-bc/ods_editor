@@ -54,6 +54,9 @@ class OdsDocument private constructor(
     /** Sets [modified] again, e.g. when writing the saved bytes to the phone failed. */
     fun markModified() { modified = true }
 
+    /** After the document was written in another format (xlsx, docx, ...): nothing unsaved now. */
+    fun markSaved() { modified = false }
+
     /** Goes up with every change (also Undo / Redo); the app uses it to see whether anything changed. */
     var version = 0L
         private set
@@ -296,6 +299,16 @@ class OdsDocument private constructor(
     fun recalculate(): Int {
         checkpoint("Recalculate")
         return recalcAll()
+    }
+
+    /**
+     * Recomputes every formula right after opening a file made elsewhere (e.g. .xls files whose
+     * text results were saved as 0): no undo step, the document stays unchanged.
+     */
+    fun recalculateOnOpen(): Int {
+        val n = recalcAll()
+        modified = false
+        return n
     }
 
     private fun recalcAll(): Int {
@@ -571,6 +584,11 @@ class OdsDocument private constructor(
 
     /** The package as .ods bytes. Clears [modified], unless [markSaved] is false (a recovery copy). */
     fun save(markSaved: Boolean = true): ByteArray {
+        // formulas say "of:=..."; a file that does not declare "of" shows them as Err:510 in LibreOffice
+        val root = content.documentElement
+        if (root.lookupNamespaceURI("of") == null && sheets.any { it.formulaCells().isNotEmpty() }) {
+            root.setAttributeNS(Ns.XMLNS, "xmlns:of", Ns.OF)
+        }
         val bytes = OdfPackage.write(entries, MIME_ODS) { name ->
             when (name) {
                 "content.xml" -> Xml.serialize(content)
@@ -626,7 +644,7 @@ class OdsDocument private constructor(
 }
 
 internal object Templates {
-    private const val NS = "xmlns:office=\"${Ns.OFFICE}\" xmlns:style=\"${Ns.STYLE}\" xmlns:text=\"${Ns.TEXT}\" " +
+    private const val NS = "xmlns:office=\"${Ns.OFFICE}\" xmlns:style=\"${Ns.STYLE}\" xmlns:text=\"${Ns.TEXT}\" xmlns:of=\"${Ns.OF}\" " +
         "xmlns:table=\"${Ns.TABLE}\" xmlns:fo=\"${Ns.FO}\" xmlns:number=\"${Ns.NUMBER}\" xmlns:svg=\"${Ns.SVG}\""
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")

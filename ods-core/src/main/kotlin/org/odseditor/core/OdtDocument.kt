@@ -96,6 +96,9 @@ class OdtDocument private constructor(
 
     fun markModified() { modified = true }
 
+    /** After the document was written in another format (xlsx, docx, ...): nothing unsaved now. */
+    fun markSaved() { modified = false }
+
     /** Goes up with every change (also Undo / Redo); the app uses it to see whether anything changed. */
     var version = 0L
         private set

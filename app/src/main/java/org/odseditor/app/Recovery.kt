@@ -2,6 +2,8 @@ package org.odseditor.app
 
 import android.content.Context
 import android.net.Uri
+import org.odseditor.core.convert.DocFormat
+import org.odseditor.core.convert.TextEncoding
 import java.io.File
 import java.util.Properties
 
@@ -12,7 +14,9 @@ import java.util.Properties
  * Save and when the document is closed. Offered back when the app starts again.
  */
 class Recovery(ctx: Context) {
-    class Info(val uri: Uri?, val name: String, val kind: String, val time: Long, val sheet: Int)
+    /** [kind]: what the kept bytes are (ods / odt); [format]: the kind of file to save them as. */
+    class Info(val uri: Uri?, val name: String, val kind: String, val time: Long, val sheet: Int,
+               val format: DocFormat? = null, val encoding: TextEncoding? = null)
 
     private val dir = File(ctx.filesDir, "recovery").apply { mkdirs() }
     private val data = File(dir, "document.bin")
@@ -20,7 +24,7 @@ class Recovery(ctx: Context) {
 
     /** Writes [bytes] and the facts about them; a half-written copy never replaces a whole one. */
     @Synchronized
-    fun write(bytes: ByteArray, uri: Uri?, name: String, kind: String, sheet: Int) {
+    fun write(bytes: ByteArray, uri: Uri?, name: String, kind: String, sheet: Int, format: DocFormat, encoding: TextEncoding?) {
         val tmp = File(dir, "document.tmp")
         tmp.writeBytes(bytes)
         val props = Properties().apply {
@@ -29,6 +33,12 @@ class Recovery(ctx: Context) {
             setProperty("kind", kind)
             setProperty("time", System.currentTimeMillis().toString())
             setProperty("sheet", sheet.toString())
+            setProperty("format", format.name)
+            if (encoding != null) {
+                setProperty("charset", encoding.charset)
+                setProperty("bom", encoding.bom.toString())
+                setProperty("newline", if (encoding.newline == "\r\n") "crlf" else "lf")
+            }
         }
         val tmpMeta = File(dir, "info.tmp")
         tmpMeta.outputStream().use { props.store(it, "ods_editor recovery") }
@@ -45,7 +55,9 @@ class Recovery(ctx: Context) {
             Info(p.getProperty("uri").takeIf { !it.isNullOrBlank() }?.let(Uri::parse),
                 p.getProperty("name") ?: "Document", p.getProperty("kind") ?: "ods",
                 p.getProperty("time")?.toLongOrNull() ?: data.lastModified(),
-                p.getProperty("sheet")?.toIntOrNull() ?: 0)
+                p.getProperty("sheet")?.toIntOrNull() ?: 0,
+                p.getProperty("format")?.let { f -> DocFormat.entries.firstOrNull { it.name == f } },
+                p.getProperty("charset")?.let { TextEncoding(it, p.getProperty("bom") == "true", if (p.getProperty("newline") == "crlf") "\r\n" else "\n") })
         }.getOrNull()
     }
 

@@ -24,7 +24,6 @@ import androidx.appcompat.app.AppCompatActivity
 import org.odseditor.core.CellRange
 import org.odseditor.core.CellRef
 import org.odseditor.core.OdsDocument
-import org.odseditor.core.OdfPackage
 import org.odseditor.core.OdsFormatException
 import org.odseditor.core.OdtDocument
 import org.odseditor.core.ParaAlign
@@ -34,6 +33,9 @@ import org.odseditor.core.StyleChange
 import org.odseditor.core.formula.FormulaException
 import org.odseditor.core.formula.FunctionList
 import org.odseditor.core.formula.Syntax
+import org.odseditor.core.convert.DocFormat
+import org.odseditor.core.convert.Formats
+import org.odseditor.core.convert.TextEncoding
 import java.util.concurrent.Executors
 
 /** What stays open while the screen is rebuilt (the activity keeps no state of its own). */
@@ -47,6 +49,12 @@ object Session {
     var name: String = ""
     var sheet = 0
     var editing = false
+    /** The kind of file it came from and is saved as with Save (.ods, .xlsx, .txt, ...). */
+    var format: DocFormat = DocFormat.ODS
+    /** Text files: character set and line endings to keep. */
+    var encoding: TextEncoding? = null
+    /** Formats whose "what is lost" note was already shown for this document. */
+    val noted = HashSet<DocFormat>()
     var clip: Clip? = null
     var lastCopiedText: String? = null
 
@@ -96,6 +104,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
             Session.uri = null
             Session.name = "New spreadsheet.ods"
+            Session.format = DocFormat.ODS; Session.encoding = null; Session.noted.clear()
         }
         showDocument(keepSelection = savedInstanceState != null)
         // the app was closed with unsaved changes: offer them back before anything else
@@ -117,7 +126,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     /** Writes the recovery copy when there are unsaved changes it does not have yet; removes it when there are none. */
     private fun keepRecoveryCopy() {
-        if (busy) return
+        // while the kept copy is being offered, the (empty) open document must not replace or remove it
+        if (busy || offeringRecovery) return
         if (textMode) pane.commit()
         val d: Any = Session.text ?: Session.doc ?: return
         val version = Session.text?.version ?: Session.doc!!.version
@@ -130,7 +140,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val bytes = runCatching { Session.text?.save(markSaved = false) ?: Session.doc!!.save(markSaved = false) }.getOrNull() ?: return
         keptDoc = d; keptVersion = version
         val uri = Session.uri; val name = Session.name; val kind = if (textMode) "odt" else "ods"; val sheet = Session.sheet
-        io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet) } }
+        val format = Session.format; val enc = Session.encoding
+        io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet, format, enc) } }
     }
 
     /** The document was saved or closed: the recovery copy is not needed. */
@@ -139,12 +150,16 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         io.execute { recovery.clear() }
     }
 
+    private var offeringRecovery = false
+
     private fun offerRecovery(info: Recovery.Info, then: () -> Unit) {
+        offeringRecovery = true
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(info.time))
         AlertDialog.Builder(this).setTitle("Unsaved changes found")
             .setMessage("ods_editor was closed while ${info.name} had changes that were not saved.\n\nKept copy from $time.")
             .setCancelable(false)
             .setPositiveButton("Recover") { _, _ ->
+                offeringRecovery = false
                 val r = runCatching {
                     val bytes = recovery.bytes()
                     if (info.kind == "odt") OdtDocument.load(bytes) else OdsDocument.load(bytes)
@@ -153,7 +168,9 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     if (d is OdtDocument) { Session.text = d; Session.doc = null; d.markModified() }
                     else { Session.doc = d as OdsDocument; Session.text = null; d.markModified() }
                     Session.uri = info.uri; Session.name = info.name; Session.sheet = info.sheet
-                    Session.editing = true
+                    Session.format = info.format?.takeIf { it.sheet == (d is OdsDocument) } ?: if (d is OdtDocument) DocFormat.ODT else DocFormat.ODS
+                    Session.encoding = info.encoding; Session.noted.clear()
+                    Session.editing = Session.format.writable
                     showDocument()
                     toast("Recovered. Save it to keep the changes in the file.")
                 }.onFailure { e -> Ui.message(this, "Could not recover", e.message ?: e.toString()) }
@@ -162,7 +179,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             .setNegativeButton("Discard") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Discard the changes?")
                     .setMessage("The unsaved changes to ${info.name} will be gone.")
-                    .setPositiveButton("Discard") { _, _ -> dropRecoveryCopy(); then() }
+                    .setPositiveButton("Discard") { _, _ -> offeringRecovery = false; dropRecoveryCopy(); then() }
                     .setNegativeButton("Back") { _, _ -> offerRecovery(info, then) }
                     .setCancelable(false).show()
             }.show()
@@ -175,6 +192,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     }
 
     override fun onStop() {
+        dictation?.finish()   // no listening in the background
         autosave.removeCallbacks(autosaveTick)
         keepRecoveryCopy()
         super.onStop()
@@ -406,6 +424,13 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     }
 
     private fun startEditing() {
+        if (!Session.format.writable) {
+            AlertDialog.Builder(this).setTitle("Read only")
+                .setMessage("${Session.format.label}: the app does not change these files, so the data in them stays as BAF_cap wrote it.\n\nUse Save As to keep a copy (.txt, .odt, .docx, ...) and edit that.")
+                .setPositiveButton("Save As") { _, _ -> saveAs() }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
         Session.editing = true
         updateButtons(); updateStatus()
         if (textMode) { toast("Editing on: tap a paragraph and type"); return }
@@ -762,6 +787,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = null
         Session.uri = null
         Session.name = "New document.odt"
+        Session.format = DocFormat.ODT; Session.encoding = null; Session.noted.clear()
         Session.editing = true
         dropRecoveryCopy()
         showDocument()
@@ -774,6 +800,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
         Session.uri = null
         Session.name = "New spreadsheet.ods"
+        Session.format = DocFormat.ODS; Session.encoding = null; Session.noted.clear()
         Session.sheet = 0
         Session.editing = true
         dropRecoveryCopy()
@@ -786,18 +813,29 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
             // some file managers call .ods "octet-stream"; the file is checked when read
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(OdsDocument.MIME_ODS, OdtDocument.MIME_ODT, "application/vnd.oasis.opendocument.text-template", "application/octet-stream", "application/zip"))
+            putExtra(Intent.EXTRA_MIME_TYPES, DocFormat.openMimes)
         }
         startActivityForResult(i, REQ_OPEN)
     }
 
+    /** The format picked in Save As, used when the file picker comes back. */
+    private var saveAsFormat: DocFormat? = null
+
+    /** Save As: first the kind of file (the current one first), then where. */
     private fun saveAs() {
-        val ext = if (textMode) ".odt" else ".ods"
-        val base = Session.name.ifBlank { if (textMode) "Document.odt" else "Spreadsheet.ods" }
+        val choices = DocFormat.saveChoices(sheet = !textMode).sortedBy { if (it == Session.format) 0 else 1 }
+        // the note comes before the file picker: the picker makes the file, Cancel after it would leave it empty
+        Ui.choose(this, "Save As", choices.map { it.label }, Ui.Kind.YELLOW_RED) { k -> withLossNote(choices[k]) { saveAs(choices[k]) } }
+    }
+
+    private fun saveAs(format: DocFormat) {
+        val ext = "." + format.ext
+        val base = Session.name.ifBlank { if (textMode) "Document" else "Spreadsheet" }
             .let { if (it.endsWith(ext, true)) it else it.substringBeforeLast('.', it) + ext }
+        saveAsFormat = format
         val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (textMode) OdtDocument.MIME_ODT else OdsDocument.MIME_ODS
+            type = format.mime
             putExtra(Intent.EXTRA_TITLE, base)
         }
         startActivityForResult(i, REQ_SAVE_AS)
@@ -820,7 +858,9 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             REQ_OPEN -> openUri(uri, persist = true)
             REQ_SAVE_AS -> {
                 keepPermission(uri)
-                writeTo(uri, displayName(uri) ?: if (textMode) "Document.odt" else "Spreadsheet.ods")
+                val f = saveAsFormat ?: Session.format.takeIf { it.writable } ?: if (textMode) DocFormat.ODT else DocFormat.ODS
+                saveAsFormat = null
+                writeTo(uri, displayName(uri) ?: "${if (textMode) "Document" else "Spreadsheet"}.${f.ext}", f)
             }
         }
     }
@@ -846,28 +886,27 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         io.execute {
             val result = runCatching {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("The file could not be read")
-                when (OdfPackage.kind(bytes)) {
-                    "odt" -> OdtDocument.load(bytes)
-                    "ods" -> OdsDocument.load(bytes)
-                    else -> throw OdsFormatException("Not a spreadsheet (.ods) or text document (.odt)")
-                }
+                val name = displayName(uri)
+                Formats.open(bytes, name) to name
             }
             runOnUiThread {
                 busy = false
-                result.onSuccess { d ->
-                    val name = displayName(uri) ?: if (d is OdtDocument) "Document.odt" else "Spreadsheet.ods"
-                    if (d is OdtDocument) { Session.text = d; Session.doc = null } else { Session.doc = d as OdsDocument; Session.text = null }
+                result.onSuccess { (o, shownName) ->
+                    val name = shownName ?: "${if (o.text != null) "Document" else "Spreadsheet"}.${o.format.ext}"
+                    if (o.text != null) { Session.text = o.text; Session.doc = null } else { Session.doc = o.sheet; Session.text = null }
                     Session.uri = uri; Session.name = name; Session.sheet = 0
+                    Session.format = o.format; Session.encoding = o.encoding; Session.noted.clear()
                     Session.editing = false
                     sheetView.selectMode = false
                     if (pane.selectMode) pane.toggleSelect()
                     prefs.addRecent(uri, name)
                     dropRecoveryCopy()
                     showDocument()
+                    if (!o.format.writable) toast("${o.format.label}: read only. Use Save As to keep a copy you can edit.")
                 }.onFailure { e ->
                     updateStatus()
                     val msg = when (e) {
-                        is OdsFormatException -> e.message ?: "Not an OpenDocument file"
+                        is OdsFormatException -> e.message ?: "Not a document this app can open"
                         is SecurityException -> "This app may no longer open this file. Open it again with File explorer."
                         is java.io.FileNotFoundException -> "The file is not there any more (moved or deleted)."
                         else -> e.message ?: e.toString()
@@ -881,20 +920,31 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         }
     }
 
-    private fun save() {
+    private fun save(after: (() -> Unit)? = null) {
         val uri = Session.uri
-        if (uri == null) { saveAs(); return }
-        writeTo(uri, Session.name)
+        if (uri == null || !Session.format.writable) { saveAs(); return }
+        withLossNote(Session.format) { writeTo(uri, Session.name, Session.format, after) }
     }
 
-    private fun writeTo(uri: Uri, name: String, after: (() -> Unit)? = null) {
+    /** Runs [then] after telling, once per document and format, what that format does not keep. */
+    private fun withLossNote(format: DocFormat, then: () -> Unit) {
+        val note = Formats.lossNote(format)
+        if (note == null || format in Session.noted) { then(); return }
+        AlertDialog.Builder(this).setTitle("Save as .${format.ext}")
+            .setMessage(note + "\n\nTo keep everything, use Save As and pick ." + (if (textMode) "odt" else "ods") + ".")
+            .setPositiveButton("Save") { _, _ -> Session.noted.add(format); then() }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun writeTo(uri: Uri, name: String, format: DocFormat, after: (() -> Unit)? = null) {
         if (textMode) pane.commit()
         hideKeyboard()
         busy = true
         status.text = "Saving…"
         val txt = Session.text
         val sheetDoc = Session.doc
-        val bytes = try { txt?.save() ?: sheetDoc!!.save() } catch (e: Exception) {
+        val oldEncoding = Session.encoding
+        val (bytes, encoding) = try { Formats.save(sheetDoc, txt, format, oldEncoding) } catch (e: Exception) {
             busy = false; updateStatus()
             Ui.message(this, "Could not save", e.message ?: e.toString()); return
         }
@@ -908,11 +958,14 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             runOnUiThread {
                 busy = false
                 r.onSuccess {
-                    Session.uri = uri; Session.name = name
+                    Session.uri = uri; Session.name = name; Session.format = format
+                    if (format == DocFormat.TXT) Session.encoding = encoding
                     prefs.addRecent(uri, name)
                     if (!modifiedNow) dropRecoveryCopy()
                     updateStatus()
-                    toast("Saved $name")
+                    if (format == DocFormat.TXT && oldEncoding != null && encoding?.charset != oldEncoding.charset)
+                        Ui.message(this, "Saved $name", "The text now has characters ${oldEncoding.charset} cannot hold, so the file was saved as ${encoding?.charset}.")
+                    else toast("Saved $name")
                     after?.invoke()
                 }.onFailure { e ->
                     txt?.markModified() ?: sheetDoc?.markModified()
@@ -933,8 +986,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         AlertDialog.Builder(this).setTitle(if (exiting) "Exit" else "Unsaved changes")
             .setMessage("${Session.name} has changes that are not saved.")
             .setPositiveButton("Save") { _, _ ->
-                val uri = Session.uri
-                if (uri == null) { saveAs(); toast("Save it first, then try again") } else writeTo(uri, Session.name, then)
+                if (Session.uri == null || !Session.format.writable) { saveAs(); toast("Save it first, then try again") } else save(then)
             }
             .setNeutralButton("Don't save") { _, _ -> then() }
             .setNegativeButton("Cancel", null).show()
@@ -1029,7 +1081,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     private fun textInsertMenu() {
         val table = pane.tableInfo()
-        val base = listOf("New paragraph below", "New table…", "Picture from the gallery…", "Take a photo…", "Line break (same paragraph)", "Today's date", "Date and time")
+        val base = listOf("Record (speak, the words are written in)…", "New paragraph below", "New table…", "Picture from the gallery…", "Take a photo…", "Line break (same paragraph)", "Today's date", "Date and time")
         // in a table cell: rows and columns too (deleting them sits here, like for sheets)
         val tableItems = if (table == null) emptyList() else listOf(
             "Table: row above", "Table: row below", "Table: column left", "Table: column right",
@@ -1048,6 +1100,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 return@choose
             }
             when (base[pick - tableItems.size]) {
+                "Record (speak, the words are written in)…" -> record()
                 "New paragraph below" -> needParagraph { pane.newParagraphBelow() }
                 "New table…" -> needParagraph { newTableDialog() }
                 "Picture from the gallery…" -> needParagraph { pickPicture() }
@@ -1061,6 +1114,32 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             }
             updateStatus()
         }
+    }
+
+    // ------------------------------------------------------------------ Record (.odt)
+
+    private var dictation: Dictation? = null
+
+    /** Speech to text at the cursor; asks for the microphone the first time. */
+    private fun record() {
+        if (pane.active < 0) { toast("Tap in a paragraph first: the words go in at the cursor"); return }
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            return
+        }
+        hideKeyboard()
+        dictation = Dictation(this, { pane.textBeforeCursor() }, { pane.insertText(it) }) { words ->
+            dictation = null
+            updateStatus()
+            if (words > 0) toast("$words word(s) written in. Undo takes them back.")
+        }.also { it.start() }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MIC) return
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) record()
+        else Ui.message(this, "Record", "Record needs the microphone. If Android no longer asks, allow it in the phone's settings (Apps → ods_editor → Permissions → Microphone).")
     }
 
     // ------------------------------------------------------------------ pictures (.odt)
@@ -1238,5 +1317,6 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         private const val REQ_SAVE_AS = 2
         private const val REQ_PICTURE = 3
         private const val REQ_PHOTO = 4
+        private const val REQ_MIC = 5
     }
 }

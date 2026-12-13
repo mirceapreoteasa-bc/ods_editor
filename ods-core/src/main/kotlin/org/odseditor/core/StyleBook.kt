@@ -181,6 +181,16 @@ class StyleBook internal constructor(private val doc: OdsDocument) {
         }
     }
 
+    /** Decimals and thousands grouping of the cell style's number format, or null (none / not a plain number format). */
+    fun numberFormat(styleName: String?): Pair<Int, Boolean>? {
+        val ds = props(styleName)["data-style"] ?: return null
+        val fmt = findDataStyle(ds) ?: return null
+        if (!(fmt.isA(Ns.NUMBER, "number-style") || fmt.isA(Ns.NUMBER, "percentage-style") || fmt.isA(Ns.NUMBER, "currency-style"))) return null
+        val num = Xml.child(fmt, Ns.NUMBER, "number") ?: return null
+        val decimals = num.attr(Ns.NUMBER, "decimal-places")?.toIntOrNull() ?: return null
+        return decimals to (num.attr(Ns.NUMBER, "grouping") == "true")
+    }
+
     private fun findDataStyle(name: String): Element? {
         val kinds = setOf("number-style", "percentage-style", "currency-style", "date-style", "time-style", "boolean-style", "text-style")
         for (d in listOfNotNull(doc.content, doc.stylesXml)) {

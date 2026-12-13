@@ -15,6 +15,8 @@ object Ns {
     const val FO = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
     const val NUMBER = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"
     const val SVG = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+    /** Formulas are stored as "of:=..."; LibreOffice reads them only when this prefix is declared. */
+    const val OF = "urn:oasis:names:tc:opendocument:xmlns:of:1.2"
     const val XMLNS = "http://www.w3.org/2000/xmlns/"
 
     /** Prefixes used when a file does not declare a namespace we need. */

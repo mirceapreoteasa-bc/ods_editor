@@ -47,6 +47,25 @@ Two modules:
   place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
   need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
+## In progress (2026-12-12, paused): more file types + voice Record
+
+Details and next steps: `docs/WIP-2026-12-12-formats.md`. Not committed. In the 2026-12-12 18:23 APK.
+
+- `ods-core/.../convert/`: xlsx, xls (BIFF8 in an OLE compound file, `Cfb`), docx, doc (Word 97),
+  txt read + write; BAF_cap `.dat` read only (text, CRLF kept). A foreign file is read into a plain
+  model (`Model.kt`), built into an .ods / .odt package (`OdfBuild`) and edited as usual; saving
+  goes back through `Extract` -> writer. `Formats.detect/open/save` and `DocFormat` tie it together.
+- Checked with LibreOffice 24.2 (all written files open, text/values match). Formula test files:
+  `docs/test-files/formulas.*`. Tests: `ConvertTest`, `FormulaNamespaceTest`.
+  `CONVERT_SAMPLES=dir CONVERT_OUT=dir ./gradlew :ods-core:test --tests '*ConvertTest.realFiles'`
+  writes every sample in every format for LibreOffice checks.
+- Fixed: formulas in spreadsheets made with New ods showed Err:510 in LibreOffice (the `of`
+  namespace was not declared).
+- App: Open / Save / Save As handle every format (Save As asks the format first; .dat read only).
+- Record for .odt (Insert menu, `Dictation.kt`, SpeechRecognizer): done, not yet tried with a voice.
+- Next: try on the phones (Record with a voice, open/save the new formats); install on the
+  Active 8 Pro when it is connected.
+
 ## Build & test
 
 ```
@@ -80,9 +99,9 @@ two-finger scroll must be tried on a real phone.
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-10 18:46 (3.7 MB), copies
-  `ods_editor-debug-20261210-1846.apk`. Redo, recovery copy, lists, pictures, sheet column
-  width / row height / wrap / rename / delete, merged cells shown, faster edits in big files,
-  long .odt documents fast (built in steps, no baseline lining-up of rows).
-  On the Armor 30 Pro (tested there); the BV5200 Pro has 17:42.
+- `release/ods_editor-debug.apk`: 2026-12-12 18:23 (4.1 MB), copies
+  `ods_editor-debug-20261212-1823.apk`. Adds: open / save / Save As in xlsx, xls, docx, doc, txt
+  (Save As asks the format; BAF_cap .dat read only), Record (voice to text) for .odt, recovery
+  copy no longer lost while its question is open. Installed on the Armor 30 Pro and BV5200 Pro
+  (starts; Record not yet tried with a voice). The Active 8 Pro was not connected.
 - Notes on what works: `docs/NOTES-2026-12-10.md`.

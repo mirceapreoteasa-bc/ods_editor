@@ -859,6 +859,13 @@ class TextPane(private val a: MainActivity, private val scroll: DocScrollView, p
         return result
     }
 
+    /** The edit box's text before the cursor (null when no paragraph is open). */
+    fun textBeforeCursor(): String? {
+        val ed = editor ?: return null
+        val t = ed.text ?: return null
+        return t.subSequence(0, minOf(ed.selectionStart, ed.selectionEnd).coerceIn(0, t.length)).toString()
+    }
+
     /** Puts text at the cursor of the edit box (Insert menu, Paste). New lines become new paragraphs. */
     fun insertText(s: String, asLineBreak: Boolean = false): Boolean {
         val ed = editor ?: return false
