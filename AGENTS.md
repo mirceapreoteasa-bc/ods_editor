@@ -92,6 +92,8 @@ before a release-signed APK installs (different key).
 ## House rules (same as BAF_cap)
 
 - Buttons: yellow with red border (file buttons) or navy with violet border and yellow text.
+- Every command in a menu or page must look like a command button (colors above), never plain
+  text: a new user must see it can be tapped.
 - Plain wording in explanations. Commit and push only when asked.
 - Phones over adb: Armor 30 Pro (Android 15, two displays: screenshots need the display id),
   BV5200 Pro (Android 12, PIN-locked: never enter the PIN), Active 8 Pro. Serials, display id
