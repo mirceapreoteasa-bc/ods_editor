@@ -1,0 +1,103 @@
+# ods_editor
+
+An Android app for editing spreadsheets and text documents on a phone, made for work in the
+field: big yellow and navy buttons, a file opens read-only until you press **Start Editing**,
+and unsaved changes are kept safe if the phone closes the app.
+
+It works on OpenDocument files (`.ods`, `.odt`, the LibreOffice formats) and edits them in
+place: only what you change is rewritten, so everything else in the file stays as it was.
+It also opens and saves Excel and Word files (`.xlsx`, `.xls`, `.docx`, `.doc`) and plain
+text (`.txt`).
+
+<p>
+  <img src="docs/screenshot-sheet.png" width="300" alt="A spreadsheet open in ods_editor: toolbar of 15 buttons, sheet tab, cell input box and grid with formula results">
+  &nbsp;
+  <img src="docs/screenshot-text.png" width="300" alt="A text document open in ods_editor: heading, paragraph, bullet list and a table">
+</p>
+
+## What it does
+
+### Spreadsheets
+
+- Type numbers, text, dates (`2026-12-10`), times (`13:30`), percentages (`25%`) and
+  TRUE / FALSE into cells.
+- Formulas written as in LibreOffice (`=SUM(B2:B4)`, `=Sheet2!A1`, `,` or `;` between
+  arguments), about 150 functions. The **Formula** button lists them by group.
+  Typing a value recalculates only the formulas that depend on it, so big sheets stay quick.
+- Select cells with a tap on each corner or a one-finger drag; whole rows and columns
+  from their headers.
+- Copy / Paste: inside the app formulas shift like in LibreOffice and formatting comes
+  along; text from other apps pastes as values.
+- Insert and delete rows and columns (formulas follow), font, size, bold, italic, text and
+  background colour, borders, wrap text, column width, row height.
+- Add, rename and delete sheets. Merged cells are shown.
+
+### Text documents
+
+- Tap a paragraph to edit it. Headings, title, bold / italic / underline, font, size, colours,
+  alignment, bullet and numbered lists.
+- Tables: shown as grids, cells editable, rows and columns can be added or removed.
+- Pictures: shown, and new ones can be added from the gallery or the camera.
+- Find, line breaks, today's date.
+- **Record**: speak, and the phone's speech recognizer writes the words in at the cursor
+  (Insert → Record). Needs a speech recognizer on the phone, such as Google's.
+
+### Everywhere
+
+- **Undo** (last 30 steps); hold **Undo** for Redo.
+- A copy of unsaved changes is kept every minute and when the app goes to the background,
+  and offered back the next time the app starts.
+- **Save** writes the file back in its own format. **Save As** first asks which kind of file,
+  then where.
+
+## File formats
+
+| Format | Open | Save | Notes |
+|---|---|---|---|
+| `.ods` OpenDocument spreadsheet | yes | yes | Native: nothing in the file is lost. |
+| `.odt` OpenDocument text | yes | yes | Native: nothing in the file is lost. |
+| `.xlsx` Excel workbook | yes | yes | Values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Charts, comments and conditional formatting are not. |
+| `.xls` Excel 97–2003 | yes | yes | As `.xlsx`; formulas with named ranges are saved as their value. |
+| `.docx` Word document | yes | yes | Text, headings, fonts, colours, lists, tables and pictures are kept. Headers, footers, footnotes, comments and tracked changes are not. |
+| `.doc` Word 97–2003 | yes | yes | Text, headings, fonts, colours, tables and lists. Pictures become "[picture]". |
+| `.txt` plain text | yes | yes | Keeps the file's character set and line endings. |
+| `.dat` text data files | yes | no | Read only; Save As keeps a copy in another format. |
+
+When you save in a format that loses something, the app says what, once, before saving.
+Use `.ods` / `.odt` to keep everything.
+
+## Install
+
+There is no download yet: build the APK from the source (below) and install it with
+`adb install`. Android 8 (API 26) or newer, one APK for all phones.
+
+## Build and test
+
+You need JDK 17 and the Android SDK (`local.properties` with `sdk.dir=...`).
+
+```bash
+./gradlew :ods-core:test        # unit tests of the file and formula code
+./gradlew :app:assembleDebug    # APK: app/build/outputs/apk/debug/app-debug.apk
+```
+
+Saved files are checked by opening them in LibreOffice, for example
+`soffice --headless --convert-to csv saved.ods`.
+
+## How it is built
+
+- **`ods-core`**: a plain Kotlin library with no dependencies (Java 17), tested with JUnit 5.
+  It reads and writes the document files: only `content.xml` and `styles.xml` are parsed,
+  every other part of the file is written back byte for byte. It also holds the formula
+  engine (`formula/`) and the readers and writers for the Excel, Word and text formats
+  (`convert/`). A foreign file is turned into an OpenDocument file, edited as usual, and
+  written back in its own format when saved.
+- **`app`**: the Android user interface (Kotlin, XML layouts). `SheetView` draws the grid,
+  `TextPane` shows a text document one paragraph at a time.
+- `docs/`: notes, the original hand-drawn design sketches, test files.
+- `AGENTS.md`: detailed notes on the code, for whoever works on it next.
+
+## Status
+
+Young and changing quickly (version 0.1). Used and tested on a few rugged Android phones
+(Android 12–15) and the Android emulator. Not done yet: merging cells, cell comments,
+charts, and many of the less common number formats.
