@@ -14,6 +14,11 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
     DOCX("docx", Docx.MIME, false, true, "Word document (.docx)"),
     DOC("doc", Doc.MIME, false, true, "Word 97–2003 document (.doc)"),
     TXT("txt", "text/plain", false, true, "Plain text (.txt)"),
+    MD("md", Markdown.MIME, false, true, "Markdown (.md)"),
+    /** reStructuredText: read only. */
+    RST("rst", "text/x-rst", false, false, "reStructuredText (.rst, read only)"),
+    /** dBase tables (also the attribute table of a Shapefile): read only. */
+    DBF("dbf", Dbf.MIME, true, false, "dBase table (.dbf, read only)"),
     /** BAF_cap's ground-call files: plain text with another extension. Read only. */
     DAT("dat", "text/plain", false, false, "BAF_cap data file (.dat, read only)");
 
@@ -23,7 +28,13 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
     companion object {
         fun byExt(name: String?): DocFormat? {
             val e = name?.substringAfterLast('.', "")?.lowercase() ?: return null
-            return entries.firstOrNull { it.ext == e } ?: if (e == "ott") ODT else if (e == "text") TXT else null
+            return entries.firstOrNull { it.ext == e } ?: when (e) {
+                "ott" -> ODT
+                "text" -> TXT
+                "markdown", "mdown", "mkd", "mkdn" -> MD
+                "rest" -> RST
+                else -> null
+            }
         }
 
         /** What to offer in Save As for a spreadsheet / a text document. */
@@ -34,6 +45,8 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
             OdfPackage.MIME_ODS, OdfPackage.MIME_ODT, "application/vnd.oasis.opendocument.text-template",
             Xlsx.MIME, Xls.MIME, Docx.MIME, Doc.MIME, "text/plain", "application/octet-stream", "application/zip",
             "application/x-zip-compressed", "application/vnd.ms-office", "application/x-msexcel", "application/x-msword",
+            Markdown.MIME, "text/x-markdown", "text/x-rst", Dbf.MIME, "application/dbf", "application/dbase", "application/x-dbase",
+            "application/pdf",
         )
     }
 }
@@ -45,6 +58,10 @@ class Opened(
     val format: DocFormat,
     /** For text files: character set and line endings to keep when saving. */
     val encoding: TextEncoding? = null,
+    /** For Markdown: the text as read, so saving keeps the parts that were not changed. */
+    val original: String? = null,
+    /** Something to tell the user once the file is open (e.g. "only the first rows were read"), or null. */
+    val note: String? = null,
 )
 
 object Formats {
@@ -74,8 +91,13 @@ object Formats {
             throw OdsFormatException("This old Office file is not a workbook or a Word document")
         }
         if (bytes.size >= 5 && String(bytes, 0, 5, Charsets.ISO_8859_1) == "{\\rtf") throw OdsFormatException("RTF files are not supported. Open it in LibreOffice or Word and save it as .docx")
-        if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF") throw OdsFormatException("PDF files cannot be opened in this editor")
-        if (PlainText.looksLikeText(bytes)) return if (byName == DocFormat.DAT) DocFormat.DAT else DocFormat.TXT
+        if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF") throw OdsFormatException("PDF files open in the PDF viewer, not in the editor")
+        if (Dbf.looksLikeDbf(bytes, byName == DocFormat.DBF)) return DocFormat.DBF
+        if (PlainText.looksLikeText(bytes)) return when (byName) {
+            DocFormat.DAT, DocFormat.MD, DocFormat.RST -> byName
+            else -> DocFormat.TXT
+        }
+        if (byName == DocFormat.DBF) throw OdsFormatException("This .dbf file is damaged or of an unknown kind")
         throw OdsFormatException("Not a document this app can open")
     }
 
@@ -92,6 +114,18 @@ object Formats {
                 val (text, enc) = PlainText.decode(bytes)
                 Opened(null, OdtDocument.load(OdfBuild.odt(PlainText.toDoc(text).let { TextDocData(it.blocks, 11f, if (f == DocFormat.DAT) "Liberation Mono" else null) })), f, enc)
             }
+            DocFormat.MD -> {
+                val (text, enc) = PlainText.decode(bytes)
+                Opened(null, OdtDocument.load(OdfBuild.odt(Markdown.read(text))), f, enc, original = text)
+            }
+            DocFormat.RST -> {
+                val (text, enc) = PlainText.decode(bytes)
+                Opened(null, OdtDocument.load(OdfBuild.odt(Rst.read(text))), f, enc)
+            }
+            DocFormat.DBF -> {
+                val (wb, note) = Dbf.read(bytes, name)
+                Opened(OdsDocument.load(OdfBuild.ods(wb)), null, f, note = note)
+            }
         }
     }
 
@@ -100,17 +134,19 @@ object Formats {
      * Text files keep [encoding]; when an edit brought in characters the old character set
      * cannot hold, UTF-8 is used instead (the second value says so).
      */
-    fun save(sheet: OdsDocument?, text: OdtDocument?, format: DocFormat, encoding: TextEncoding?, markSaved: Boolean = true): Pair<ByteArray, TextEncoding?> {
+    fun save(sheet: OdsDocument?, text: OdtDocument?, format: DocFormat, encoding: TextEncoding?, markSaved: Boolean = true, original: String? = null): Pair<ByteArray, TextEncoding?> {
         if (!format.writable) throw OdsFormatException("${format.label}: this kind of file is not written by the app. Use Save As")
         val out: Pair<ByteArray, TextEncoding?> = when (format) {
             DocFormat.ODS -> (sheet ?: wrong(format)).save(markSaved) to null
             DocFormat.ODT -> (text ?: wrong(format)).save(markSaved) to null
             DocFormat.XLSX -> Xlsx.write(Extract.workbook(sheet ?: wrong(format))) to null
             DocFormat.XLS -> Xls.write(Extract.workbook(sheet ?: wrong(format))) to null
+            DocFormat.DBF -> wrong(format)
             DocFormat.DOCX -> Docx.write(Extract.text(text ?: wrong(format))) to null
             DocFormat.DOC -> Doc.write(Extract.text(text ?: wrong(format))) to null
-            DocFormat.TXT, DocFormat.DAT -> {
-                val s = PlainText.fromDoc(Extract.text(text ?: wrong(format)))
+            DocFormat.TXT, DocFormat.DAT, DocFormat.MD, DocFormat.RST -> {
+                val doc = Extract.text(text ?: wrong(format))
+                val s = if (format == DocFormat.MD) Markdown.write(doc, original) else PlainText.fromDoc(doc)
                 var enc = encoding ?: TextEncoding.DEFAULT
                 if (!PlainText.fits(s, enc)) enc = enc.copy(charset = "UTF-8", bom = false)
                 PlainText.encode(s, enc) to enc
@@ -124,7 +160,8 @@ object Formats {
 
     /** What is lost when saving in [format], for a one-time note; null when nothing worth saying. */
     fun lossNote(format: DocFormat): String? = when (format) {
-        DocFormat.ODS, DocFormat.ODT, DocFormat.DAT -> null
+        DocFormat.ODS, DocFormat.ODT, DocFormat.DAT, DocFormat.RST, DocFormat.DBF -> null
+        DocFormat.MD -> "Saved as Markdown: headings, bold, italic, strike, code, links, lists and tables are kept. Parts you did not change keep their Markdown text as it was. Fonts, colours, sizes, underline, alignment and pictures are not kept."
         DocFormat.XLSX -> "Saved as .xlsx: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Charts, comments, conditional formatting and other Excel extras in the original file are not."
         DocFormat.XLS -> "Saved as .xls: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Formulas using named ranges are saved as their value. Charts and comments are not kept."
         DocFormat.DOCX -> "Saved as .docx: text, headings, fonts, colours, lists, tables and pictures are kept. Headers, footers, footnotes, comments and tracked changes in the original file are not."

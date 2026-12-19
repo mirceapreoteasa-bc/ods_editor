@@ -59,8 +59,14 @@ Files the app opens:
 | Kind | Files |
 |---|---|
 | Spreadsheets | `.ods`, `.xlsx`, `.xls` |
-| Text documents | `.odt`, `.docx`, `.doc`, `.txt` |
-| Read only | `.dat` (text data files: shown, never changed; use **Save As** to make a copy you can edit) |
+| Text documents | `.odt`, `.docx`, `.doc`, `.txt`, `.md` (Markdown) |
+| Read only | `.dat` (text data files), `.rst` (reStructuredText), `.dbf` (dBase tables, also the table of a Shapefile): shown, never changed; use **Save As** to make a copy you can edit |
+| PDF | `.pdf` opens in a separate viewer (see below) |
+
+**PDF files** open in their own page: scroll with one finger, pinch or double-tap to zoom
+in. **Go to page** jumps to a page, **Fit width** zooms back out, **Close** goes back to the
+document you had open (it stays open), **Open…** picks another file. PDFs are only shown,
+never changed.
 
 A file always opens **VIEW ONLY**, so nothing changes by an accidental tap. Press
 **Start Editing** to make changes, and **Stop Editing** when done: if there are unsaved
@@ -239,13 +245,14 @@ place it occurs (Undo takes it back).
 
 - **Save** writes the changes back to the same file, in the same format.
 - **Save As** first asks **which kind of file** (`.ods` / `.xlsx` / `.xls` for spreadsheets,
-  `.odt` / `.docx` / `.doc` / `.txt` for text), then **where** and **under which name**.
+  `.odt` / `.docx` / `.doc` / `.txt` / `.md` for text), then **where** and **under which name**.
 - A **new** document has no file yet: Save opens Save As.
 
 `.ods` and `.odt` keep everything. Other formats cannot hold everything the app can show:
 the first time you save in one of them, a note says what is not kept (for example charts in
-`.xlsx`, or pictures in `.doc`), with **Save** or **Cancel**. `.txt` files keep their
-character set and line endings.
+`.xlsx`, or pictures in `.doc`), with **Save** or **Cancel**. `.txt` and `.md` files keep their
+character set and line endings. In a `.md` file, the parts you did not change are saved
+exactly as they were.
 
 **Exit** (or the phone's Back button twice) closes the app. With unsaved changes it asks:
 **Save**, **Don't save** or **Cancel**.
@@ -278,5 +285,5 @@ The copy is removed as soon as the document is saved or closed normally.
 | **Could not save** | Some apps lend a file for reading only. Use **Save As** and pick a place. |
 | **This app may no longer open this file** | Android withdrew the permission (often for files opened from another app). Open it again with **Open → File explorer**. |
 | **The file is not there any more** | It was moved or deleted. **Remove from Recent** clears it from the list. |
-| **Read only** (`.dat` files) | These are never changed. Use **Save As** to make an editable copy. |
+| **Read only** (`.dat`, `.rst`, `.dbf` files) | These are never changed. Use **Save As** to make an editable copy. |
 | **Record stopped** | Allow the microphone (phone Settings → Apps → ods_editor → Permissions), check the internet connection, or download the phone's language for offline voice typing. |

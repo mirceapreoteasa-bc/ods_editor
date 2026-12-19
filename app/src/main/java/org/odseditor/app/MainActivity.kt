@@ -53,6 +53,8 @@ object Session {
     var format: DocFormat = DocFormat.ODS
     /** Text files: character set and line endings to keep. */
     var encoding: TextEncoding? = null
+    /** Markdown: the text as opened, so Save keeps the parts that were not changed. */
+    var original: String? = null
     /** Formats whose "what is lost" note was already shown for this document. */
     val noted = HashSet<DocFormat>()
     var clip: Clip? = null
@@ -104,7 +106,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
             Session.uri = null
             Session.name = "New spreadsheet.ods"
-            Session.format = DocFormat.ODS; Session.encoding = null; Session.noted.clear()
+            Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.noted.clear()
         }
         showDocument(keepSelection = savedInstanceState != null)
         // the app was closed with unsaved changes: offer them back before anything else
@@ -169,7 +171,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     else { Session.doc = d as OdsDocument; Session.text = null; d.markModified() }
                     Session.uri = info.uri; Session.name = info.name; Session.sheet = info.sheet
                     Session.format = info.format?.takeIf { it.sheet == (d is OdsDocument) } ?: if (d is OdtDocument) DocFormat.ODT else DocFormat.ODS
-                    Session.encoding = info.encoding; Session.noted.clear()
+                    Session.encoding = info.encoding; Session.original = null; Session.noted.clear()
                     Session.editing = Session.format.writable
                     showDocument()
                     toast("Recovered. Save it to keep the changes in the file.")
@@ -207,7 +209,9 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val uri = i?.data ?: return
         if (i.action != Intent.ACTION_VIEW && i.action != Intent.ACTION_EDIT) return
         i.data = null
-        confirmDiscard { openUri(uri, persist = false) }
+        // a PDF opens in its own viewer: the open document stays as it is
+        if (i.type == "application/pdf" || uri.toString().endsWith(".pdf", true)) openUri(uri, persist = false)
+        else confirmDiscard { openUri(uri, persist = false) }
     }
 
     private val sheetButtons = listOf(
@@ -426,7 +430,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private fun startEditing() {
         if (!Session.format.writable) {
             Ui.Builder(this).setTitle("Read only")
-                .setMessage("${Session.format.label}: the app does not change these files, so the data in them stays as BAF_cap wrote it.\n\nUse Save As to keep a copy (.txt, .odt, .docx, ...) and edit that.")
+                .setMessage(if (Session.format == DocFormat.DAT) "${Session.format.label}: the app does not change these files, so the data in them stays as BAF_cap wrote it.\n\nUse Save As to keep a copy (.txt, .odt, .docx, ...) and edit that."
+                    else "${Session.format.label}: the app shows these files but does not write them.\n\nUse Save As to keep a copy (${if (textMode) ".odt, .docx, .md, ..." else ".ods, .xlsx, .xls"}) and edit that.")
                 .setPositiveButton("Save As") { _, _ -> saveAs() }
                 .setNegativeButton("Cancel", null).show()
             return
@@ -787,7 +792,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = null
         Session.uri = null
         Session.name = "New document.odt"
-        Session.format = DocFormat.ODT; Session.encoding = null; Session.noted.clear()
+        Session.format = DocFormat.ODT; Session.encoding = null; Session.original = null; Session.noted.clear()
         Session.editing = true
         dropRecoveryCopy()
         showDocument()
@@ -800,7 +805,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
         Session.uri = null
         Session.name = "New spreadsheet.ods"
-        Session.format = DocFormat.ODS; Session.encoding = null; Session.noted.clear()
+        Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.noted.clear()
         Session.sheet = 0
         Session.editing = true
         dropRecoveryCopy()
@@ -852,6 +857,10 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             if (resultCode == Activity.RESULT_OK) data?.data?.let { addPicture(it, fromCamera = false) }
             return
         }
+        if (requestCode == REQ_PDF) {
+            if (resultCode == PdfActivity.RESULT_OPEN_OTHER) pickFile()
+            return
+        }
         val uri = data?.data ?: return
         if (resultCode != Activity.RESULT_OK) return
         when (requestCode) {
@@ -884,6 +893,21 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         busy = true
         status.text = "Opening…"
         io.execute {
+            // a PDF goes to the PDF viewer (read only, page by page: the file is not read in whole here)
+            val pdf = runCatching {
+                contentResolver.openInputStream(uri)?.use { s -> ByteArray(5).let { b -> s.read(b) == 5 && String(b, Charsets.ISO_8859_1) == "%PDF-" } } ?: false
+            }.getOrDefault(false)
+            if (pdf) {
+                val name = displayName(uri) ?: "Document.pdf"
+                runOnUiThread {
+                    busy = false
+                    updateStatus()
+                    prefs.addRecent(uri, name)
+                    startActivityForResult(Intent(this, PdfActivity::class.java).setData(uri).putExtra(PdfActivity.EXTRA_NAME, name)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), REQ_PDF)
+                }
+                return@execute
+            }
             val result = runCatching {
                 val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("The file could not be read")
                 val name = displayName(uri)
@@ -895,14 +919,15 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     val name = shownName ?: "${if (o.text != null) "Document" else "Spreadsheet"}.${o.format.ext}"
                     if (o.text != null) { Session.text = o.text; Session.doc = null } else { Session.doc = o.sheet; Session.text = null }
                     Session.uri = uri; Session.name = name; Session.sheet = 0
-                    Session.format = o.format; Session.encoding = o.encoding; Session.noted.clear()
+                    Session.format = o.format; Session.encoding = o.encoding; Session.original = o.original; Session.noted.clear()
                     Session.editing = false
                     sheetView.selectMode = false
                     if (pane.selectMode) pane.toggleSelect()
                     prefs.addRecent(uri, name)
                     dropRecoveryCopy()
                     showDocument()
-                    if (!o.format.writable) toast("${o.format.label}: read only. Use Save As to keep a copy you can edit.")
+                    if (o.note != null) Ui.message(this, name, o.note + if (!o.format.writable) "\n\n${o.format.label}: read only. Use Save As to keep a copy you can edit." else "")
+                    else if (!o.format.writable) toast("${o.format.label}: read only. Use Save As to keep a copy you can edit.")
                 }.onFailure { e ->
                     updateStatus()
                     val msg = when (e) {
@@ -944,7 +969,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val txt = Session.text
         val sheetDoc = Session.doc
         val oldEncoding = Session.encoding
-        val (bytes, encoding) = try { Formats.save(sheetDoc, txt, format, oldEncoding) } catch (e: Exception) {
+        val (bytes, encoding) = try { Formats.save(sheetDoc, txt, format, oldEncoding, original = Session.original) } catch (e: Exception) {
             busy = false; updateStatus()
             Ui.message(this, "Could not save", e.message ?: e.toString()); return
         }
@@ -959,11 +984,11 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 busy = false
                 r.onSuccess {
                     Session.uri = uri; Session.name = name; Session.format = format
-                    if (format == DocFormat.TXT) Session.encoding = encoding
+                    if (format == DocFormat.TXT || format == DocFormat.MD) Session.encoding = encoding
                     prefs.addRecent(uri, name)
                     if (!modifiedNow) dropRecoveryCopy()
                     updateStatus()
-                    if (format == DocFormat.TXT && oldEncoding != null && encoding?.charset != oldEncoding.charset)
+                    if ((format == DocFormat.TXT || format == DocFormat.MD) && oldEncoding != null && encoding?.charset != oldEncoding.charset)
                         Ui.message(this, "Saved $name", "The text now has characters ${oldEncoding.charset} cannot hold, so the file was saved as ${encoding?.charset}.")
                     else toast("Saved $name")
                     after?.invoke()
@@ -1318,5 +1343,6 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         private const val REQ_PICTURE = 3
         private const val REQ_PHOTO = 4
         private const val REQ_MIC = 5
+        private const val REQ_PDF = 6
     }
 }

@@ -47,9 +47,28 @@ Two modules:
   place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
   need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
-## In progress (2026-12-12, paused): more file types + voice Record
+## In progress (2026-12-19): Markdown, RST, DBF, PDF viewer (not committed, not built)
 
-Details and next steps: `docs/WIP-2026-12-12-formats.md`. Not committed. In the 2026-12-12 18:23 APK.
+- `convert/Markdown.kt`: read + write. Code blocks = mono font + grey highlight (`CODE_BG`), inline
+  code = mono only, rules = centered `RULE`, task boxes ☐ / ☑, block quotes italic. Saving keeps the
+  original text of unchanged parts: `Formats.save(original = ...)` re-reads the opened text and
+  writes back the source of each piece whose rendering is unchanged (and the blank lines between
+  unchanged neighbours). `Opened.original` / `Session.original` carry it. All 150 .md files under
+  ~/projects round-trip byte for byte (`MD_SAMPLES=dir`, test `realMarkdownFilesRoundTrip`).
+- `convert/Rst.kt`: read only. `convert/Dbf.kt`: read only (dBase III–7, FoxPro), one sheet,
+  max 400 000 cells, `Opened.note` tells what was left out. Checked against `ogrinfo` on QGIS .dbf
+  files. `FORMAT_SAMPLES=dir` test `sampleFiles` prints what real files give.
+- App: `PdfActivity.kt` (PdfRenderer, pinch / double-tap zoom, sharp redraw when zoomed, Go to page);
+  `openUri` sends files starting with `%PDF-` there (the open document stays). Manifest: new MIME
+  types for Open with. Not yet compiled: the Android SDK is missing on this PC (`~/Android/Sdk`
+  gone, no adb, no AVD `gcap_test`).
+- Kept for later (easy): OBJ / STL / PLY in one simple 3D view. Dropped as not easy: DWG, DXF,
+  DGN, RVT, IFC, STEP, IGES, Navisworks, Shapefile geometry, GeoPackage, LAS/LAZ, GeoTIFF,
+  LandXML, DWF, DITA/DocBook, glTF, SVG, ODG, Blend, USD, Alembic.
+
+## Done (2026-12-12): more file types + voice Record
+
+Details: `docs/WIP-2026-12-12-formats.md`. Committed (8f03593), in the 2026-12-12 18:23 APK.
 
 - `ods-core/.../convert/`: xlsx, xls (BIFF8 in an OLE compound file, `Cfb`), docx, doc (Word 97),
   txt read + write; BAF_cap `.dat` read only (text, CRLF kept). A foreign file is read into a plain

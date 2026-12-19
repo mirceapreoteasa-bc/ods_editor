@@ -6,8 +6,9 @@ and unsaved changes are kept safe if the phone closes the app.
 
 It works on OpenDocument files (`.ods`, `.odt`, the LibreOffice formats) and edits them in
 place: only what you change is rewritten, so everything else in the file stays as it was.
-It also opens and saves Excel and Word files (`.xlsx`, `.xls`, `.docx`, `.doc`) and plain
-text (`.txt`).
+It also opens and saves Excel and Word files (`.xlsx`, `.xls`, `.docx`, `.doc`), plain
+text (`.txt`) and Markdown (`.md`), shows reStructuredText (`.rst`) and dBase tables
+(`.dbf`, also the attribute tables of Shapefiles), and has a PDF viewer.
 
 <p>
   <img src="docs/screenshot-sheet.png" width="300" alt="A spreadsheet open in ods_editor: toolbar of 15 buttons, sheet tab, cell input box and grid with formula results">
@@ -63,6 +64,10 @@ text (`.txt`).
 | `.docx` Word document | yes | yes | Text, headings, fonts, colours, lists, tables and pictures are kept. Headers, footers, footnotes, comments and tracked changes are not. |
 | `.doc` Word 97–2003 | yes | yes | Text, headings, fonts, colours, tables and lists. Pictures become "[picture]". |
 | `.txt` plain text | yes | yes | Keeps the file's character set and line endings. |
+| `.md` Markdown | yes | yes | Headings, bold, italic, strike, code, links, lists, tables. Parts you did not change keep their Markdown text exactly as it was. |
+| `.rst` reStructuredText | yes | no | Read only: titles, lists, code, notes, tables, links. Save As keeps a copy in another format. |
+| `.dbf` dBase table | yes | no | Read only, as a spreadsheet (field names in the first row). Also the `.dbf` of a Shapefile. Save As keeps a copy. |
+| `.pdf` | view | no | Opens in a PDF viewer: scroll, pinch or double-tap to zoom, Go to page. |
 | `.dat` text data files | yes | no | Read only; Save As keeps a copy in another format. |
 
 When you save in a format that loses something, the app says what, once, before saving.
