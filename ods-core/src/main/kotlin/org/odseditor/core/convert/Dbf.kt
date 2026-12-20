@@ -88,8 +88,6 @@ object Dbf {
         val bold = CellLook(bold = true)
         for ((c, f) in h.fields.withIndex()) {
             sh.put(0, c, CellData(Value.Text(f.name), look = bold))
-            val chars = maxOf(f.name.length, when (f.type) { 'D' -> 10; 'T', '@' -> 19; 'L' -> 5; else -> f.length })
-            sh.colWidthsCm[c] = (chars * 0.21 + 0.3).coerceIn(1.2, 8.0)
         }
         val maxRows = maxOf(1, MAX_CELLS / h.fields.size)
         var row = 1
@@ -112,6 +110,23 @@ object Dbf {
             }
             row++
         }
+        // column widths from what is in them (the declared field sizes are often far too big)
+        val longest = IntArray(h.fields.size) { h.fields[it].name.length }
+        for ((k, d) in sh.cells) {
+            val c = SheetData.col(k)
+            val n = when (val v = d.value) {
+                is Value.Text -> v.s.length
+                is Value.Bool -> 5
+                is Value.Num -> when {
+                    v.kind == NumKind.DATE -> if (v.v % 1.0 == 0.0) 10 else 19
+                    d.decimals != null -> String.format(java.util.Locale.ROOT, "%.${d.decimals}f", v.v).length
+                    else -> Value.Num(v.v).let { n -> if (n.v % 1.0 == 0.0 && Math.abs(n.v) < 1e15) n.v.toLong().toString().length else n.v.toString().length.coerceAtMost(12) }
+                }
+                else -> 0
+            }
+            if (c < longest.size && n > longest[c]) longest[c] = n
+        }
+        for (c in longest.indices) sh.colWidthsCm[c] = (longest[c] * 0.22 + 0.4).coerceIn(1.2, 8.0)
         val notes = ArrayList<String>()
         if (cut) notes.add("The table has ${h.records - deleted} records; only the first ${row - 1} were read so the phone does not run out of memory.")
         if (memo) notes.add("Memo fields are kept in a separate .dbt / .fpt file and are left empty here.")

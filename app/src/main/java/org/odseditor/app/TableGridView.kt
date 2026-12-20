@@ -50,8 +50,24 @@ class TableGridView(ctx: Context, private val shape: TableShape, private val sca
         val room = given - sw   // room for the last line
         val sum = shape.widths.sum().takeIf { it > 0f } ?: n.toFloat()
         // the table's own proportions across the page, but no column narrower than a short word;
-        // when that makes it wider than the page, it scrolls sideways
-        val w = IntArray(n) { maxOf(minCol, ((shape.widths.getOrElse(it) { sum / n } / sum) * room).toInt()) }
+        // the wider columns give up room for that, and only when even that does not fit
+        // (many columns) it gets wider than the page and scrolls sideways
+        val share = FloatArray(n) { shape.widths.getOrElse(it) { sum / n } / sum }
+        val w = IntArray(n) { maxOf(minCol, (share[it] * room).toInt()) }
+        if (w.sum() > room && n * minCol <= room) {
+            val atMin = BooleanArray(n)
+            while (true) {
+                val fixed = (0 until n).filter { atMin[it] }.size * minCol
+                val freeShare = (0 until n).filter { !atMin[it] }.sumOf { share[it].toDouble() }.toFloat()
+                var changed = false
+                for (i in 0 until n) if (!atMin[i]) {
+                    val v = if (freeShare > 0f) (share[i] / freeShare * (room - fixed)).toInt() else minCol
+                    if (v < minCol) { atMin[i] = true; changed = true }
+                    w[i] = maxOf(minCol, v)
+                }
+                if (!changed) break
+            }
+        }
         colX = IntArray(n + 1)
         for (i in 0 until n) colX[i + 1] = colX[i] + w[i]
         val total = colX[n]

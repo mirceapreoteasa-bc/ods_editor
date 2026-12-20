@@ -61,6 +61,12 @@ object Markdown {
         return sb.toString()
     }
 
+    /** Relative column widths from the length of the text in them, so a long notes column gets more room. */
+    fun widths(rows: List<List<String>>, cols: Int): List<Float> = (0 until cols).map { c ->
+        val longest = rows.maxOfOrNull { it.getOrElse(c) { "" }.length } ?: 0
+        longest.coerceIn(4, 40).toFloat()
+    }
+
     // ------------------------------------------------------------------ writing
 
     /** Blocks the way they are written: a run of list paragraphs is one list, the rest one each. */
@@ -381,7 +387,7 @@ object Markdown {
                                 c to TableCellData(listOf(ParaData(inline(t, if (r == 0) TextLook(bold = true) else TextLook()))))
                             }
                         }
-                        blocks = listOf(TableData(data, cols, List(cols) { 1f }))
+                        blocks = listOf(TableData(data, cols, widths(rows, cols)))
                     }
                     ITEM.matchEntire(l) != null && !HR.matches(l) && indentOf(l) < 4 -> {
                         val (items, next) = list(ls, i)

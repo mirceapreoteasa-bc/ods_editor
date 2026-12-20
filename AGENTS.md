@@ -47,7 +47,7 @@ Two modules:
   place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
   need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
-## In progress (2026-12-19): Markdown, RST, DBF, PDF viewer (not committed, not built)
+## Done (2026-12-19/20): Markdown, RST, DBF, PDF viewer (commit 1fc5814 + 2026-12-20 fixes)
 
 - `convert/Markdown.kt`: read + write. Code blocks = mono font + grey highlight (`CODE_BG`), inline
   code = mono only, rules = centered `RULE`, task boxes ☐ / ☑, block quotes italic. Saving keeps the
@@ -60,8 +60,11 @@ Two modules:
   files. `FORMAT_SAMPLES=dir` test `sampleFiles` prints what real files give.
 - App: `PdfActivity.kt` (PdfRenderer, pinch / double-tap zoom, sharp redraw when zoomed, Go to page);
   `openUri` sends files starting with `%PDF-` there (the open document stays). Manifest: new MIME
-  types for Open with. Not yet compiled: the Android SDK is missing on this PC (`~/Android/Sdk`
-  gone, no adb, no AVD `gcap_test`).
+  types for Open with. Tried on the Armor 30 Pro 2026-12-20: all four open; PDF double-tap zoom,
+  sharp redraw and Go to page work. Pinch zoom in the PDF viewer not yet tried by hand.
+- 2026-12-20: DBF column widths and Markdown / RST table widths come from the text in them;
+  `TableGridView` shrinks wide columns so a table fits the page (scrolls sideways only when even
+  the narrowest columns do not fit). Markdown save on the phone not yet tried (core tests cover it).
 - Kept for later (easy): OBJ / STL / PLY in one simple 3D view. Dropped as not easy: DWG, DXF,
   DGN, RVT, IFC, STEP, IGES, Navisworks, Shapefile geometry, GeoPackage, LAS/LAZ, GeoTIFF,
   LandXML, DWF, DITA/DocBook, glTF, SVG, ODG, Blend, USD, Alembic.
@@ -124,8 +127,24 @@ before a release-signed APK installs (different key).
 - After changing source, compare with the newest APK in `release/`; if older, say so and
   offer to rebuild. Move the old APK to `release/archive/` when rebuilding.
 
+## This PC (2026-12-20)
+- The Android SDK was reinstalled in `~/Android/Sdk` (cmdline-tools, platform 35, build-tools
+  35.0.1, platform-tools, emulator, system image android-35 google_apis x86_64) and the AVD
+  `gcap_test` made again (pixel_5, 420 dpi). KVM is not loaded (`kvm_intel` / `kvm_amd` missing),
+  so the emulator is very slow: test on the phones.
+- `./gradlew` has lost its executable bit (working tree): use `bash gradlew`.
+- New debug signing key (`~/.android/debug.keystore`, made 2026-12-20): phones with an older
+  debug build must uninstall it once. Done on the Armor 30 Pro (settings restored with run-as);
+  BV5200 Pro and Active 8 Pro still have the 2026-12-13 build.
+- The release key `~/keys/ods_editor-release.jks` and the two installer folders
+  (`~/Desktop/App_installers`, `~/SOFTWARE/VRI_SOFTWARE/App_installers`) are missing on this PC.
+- The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
+
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-13 14:02 (4.1 MB), copies
+- `release/ods_editor-debug.apk`: 2026-12-20 12:50 (4.0 MB, new debug key): Markdown, RST, DBF,
+  PDF viewer, table widths. Installed on the Armor 30 Pro only. No installer-folder copies (the
+  folders are missing); the 2026-12-13 build is in `release/archive/`.
+- 2026-12-13 14:02 build (4.1 MB), copies
   `ods_editor-debug-20261213-1402.apk` (18:23 build in `release/archive/`). Adds: dialog buttons
   look like buttons (`Ui.Builder`: Cancel / Discard red, OK / Save lime, others navy), commit
   6cbc45d. Installed on the Armor 30 Pro, BV5200 Pro (PIN-locked, not looked at) and Active 8 Pro,

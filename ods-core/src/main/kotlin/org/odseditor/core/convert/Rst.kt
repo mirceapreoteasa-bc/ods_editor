@@ -308,7 +308,7 @@ object Rst {
                     c to TableCellData(txt.split("\n\n").map { p -> ParaData(inline(p.replace('\n', ' ').trim(), look)) })
                 }
             }
-            return TableData(data, cols, List(cols) { 1f })
+            return TableData(data, cols, Markdown.widths(rows, cols))
         }
 
         private fun listTable(body: List<String>, options: Map<String, String>, caption: String): Block? {
