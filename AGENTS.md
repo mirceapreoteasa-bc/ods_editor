@@ -120,7 +120,9 @@ before a release-signed APK installs (different key).
   Copy / Paste = pictures on navy. `Ui.withIcon`: word on the left in small letters, drawn narrower (`textScaleX` 0.8), picture on
   the right at 85% of the button height.
   Start Editing = "edit" + tall table grid with a red pencil (`ic_edit_grid`).
-  Stop Editing = ForestNavigator's stop sign alone (no word) on white, dark-red border (`Ui.iconOnly`).
+  App icon = the same picture on navy, adaptive (`ic_launcher` = `ic_launcher_background` +
+  `ic_launcher_foreground`; copy changes to `ic_edit_grid` into the foreground by hand).
+  Stop Editing = ForestNavigator's stop sign with white STOP letters drawn in (no word beside it) on white, dark-red border (`Ui.iconOnly`).
 - Every command in a menu or page must look like a command button (colors above), never plain
   text: a new user must see it can be tapped.
 - Plain wording in explanations. Commit and push only when asked.
@@ -150,7 +152,7 @@ before a release-signed APK installs (different key).
 - The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-20 13:48 (new debug key): "edit" + grid picture on Start Editing; stop sign on Stop Editing; new Paste picture
+- `release/ods_editor-debug.apk`: 2026-12-20 14:00 (new debug key): new app icon; STOP letters on the stop sign; "edit" + grid picture on Start Editing; stop sign on Stop Editing; new Paste picture
   (clipboard with a sheet in front); word left, picture right on Open / Save / Copy / Paste /
   Undo / Select. Installed on the Active 8 Pro only.
 - 2026-12-20 13:16 build (in `release/archive/`): toolbar pictures and ShpPointCap colours

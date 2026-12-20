@@ -1,11 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- a small sheet grid on navy, yellow header row -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp"
-    android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#1A237E" android:pathData="M4,4h40v40h-40z"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M9,9h30v30h-30z"/>
-    <path android:fillColor="#FFEB3B" android:pathData="M9,9h30v7h-30z"/>
-    <path android:fillColor="#8E24AA" android:pathData="M9,23h30v1h-30zM9,31h30v1h-30zM19,9h1v30h-1zM29,9h1v30h-1z"/>
-    <path android:fillColor="#D32F2F" android:pathData="M9,16h30v1h-30z"/>
-</vector>
+<!-- App icon: the Start Editing picture (tall table grid, red pencil) on navy. Adaptive, so the
+     launcher fills its own icon shape with the navy instead of framing the icon in white. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
