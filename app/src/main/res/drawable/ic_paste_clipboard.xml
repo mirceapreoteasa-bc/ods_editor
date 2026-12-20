@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paste: a clipboard with a sheet on it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFB0855A" android:strokeColor="#FF5D4037" android:strokeWidth="1" android:strokeLineJoin="round"
+        android:pathData="M4,4L20,4L20,22L4,22Z" />
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF9E9E9E" android:strokeWidth="0.6"
+        android:pathData="M6.5,7L17.5,7L17.5,20L6.5,20Z" />
+    <path android:strokeColor="#FFBDBDBD" android:strokeWidth="1"
+        android:pathData="M8.5,11L15.5,11M8.5,14L15.5,14M8.5,17L13.5,17" />
+    <path android:fillColor="#FF9E9E9E" android:strokeColor="#FF424242" android:strokeWidth="0.9" android:strokeLineJoin="round"
+        android:pathData="M8.5,2L15.5,2L15.5,6L8.5,6Z" />
+</vector>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copy: two sheets, one over the other. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF7E57C2" android:strokeWidth="1.4" android:strokeLineJoin="round"
+        android:pathData="M3,2.5L13.5,2.5L13.5,16L3,16Z" />
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF3949AB" android:strokeWidth="1.4" android:strokeLineJoin="round"
+        android:pathData="M9,7.5L20.5,7.5L20.5,21.5L9,21.5Z" />
+    <path android:strokeColor="#FF9FA8DA" android:strokeWidth="1.1"
+        android:pathData="M11.5,11.5L18,11.5M11.5,14.5L18,14.5M11.5,17.5L16,17.5" />
+</vector>

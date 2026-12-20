@@ -114,6 +114,10 @@ before a release-signed APK installs (different key).
 ## House rules (same as BAF_cap)
 
 - Buttons: yellow with red border (file buttons) or navy with violet border and yellow text.
+  Toolbar since 2026-12-20 (looks and pictures from ShpPointCap, `Ui.Kind` OPEN / SAVE / EXIT /
+  UNDO / SELECT): Open = yellow folder on light blue, Save = floppy on lime, Exit = light red,
+  Undo = red arrow on pink, Select = rectangle-select on lavender (darker + red border when on),
+  Copy / Paste = pictures on navy. Pictures keep a small word under them (`Ui.withIcon`).
 - Every command in a menu or page must look like a command button (colors above), never plain
   text: a new user must see it can be tapped.
 - Plain wording in explanations. Commit and push only when asked.
@@ -141,9 +145,10 @@ before a release-signed APK installs (different key).
 - The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-20 12:50 (4.0 MB, new debug key): Markdown, RST, DBF,
-  PDF viewer, table widths. Installed on the Armor 30 Pro only. No installer-folder copies (the
-  folders are missing); the 2026-12-13 build is in `release/archive/`.
+- `release/ods_editor-debug.apk`: 2026-12-20 13:16 (new debug key): toolbar pictures and
+  ShpPointCap colours (commit a27b666). Installed on the Armor 30 Pro only. No installer-folder
+  copies (the folders are missing).
+- 2026-12-20 12:50 build (in `release/archive/`): Markdown, RST, DBF, PDF viewer, table widths.
 - 2026-12-13 14:02 build (4.1 MB), copies
   `ods_editor-debug-20261213-1402.apk` (18:23 build in `release/archive/`). Adds: dialog buttons
   look like buttons (`Ui.Builder`: Cancel / Discard red, OK / Save lime, others navy), commit

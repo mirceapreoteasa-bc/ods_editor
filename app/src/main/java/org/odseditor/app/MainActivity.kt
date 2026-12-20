@@ -228,7 +228,24 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private val textMode get() = Session.text != null
     private val rowsOfButtons get() = if (textMode) textButtons else sheetButtons
     private var toolbarForText: Boolean? = null
-    private val fileButtons = setOf("Open", "Save", "Save As", "Exit", "Settings")
+    private val fileButtons = setOf("Save As", "Settings")
+
+    /** Buttons with a picture above their word (the pictures and looks of ShpPointCap where it has them). */
+    private val icons = mapOf(
+        "Open" to R.drawable.ic_open_folder, "Save" to R.drawable.ic_save_floppy,
+        "Copy" to R.drawable.ic_copy_pages, "Paste" to R.drawable.ic_paste_clipboard,
+        "Undo" to R.drawable.ic_undo_arrow, "Select" to R.drawable.ic_select_feature,
+    )
+
+    private fun kindOf(key: String): Ui.Kind = when (key) {
+        "Open" -> Ui.Kind.OPEN
+        "Save" -> Ui.Kind.SAVE
+        "Exit" -> Ui.Kind.EXIT
+        "Undo" -> Ui.Kind.UNDO
+        "Select" -> Ui.Kind.SELECT
+        in fileButtons -> Ui.Kind.YELLOW_RED
+        else -> Ui.Kind.NAVY_VIOLET
+    }
 
     private fun buildToolbar() {
         toolbarForText = textMode
@@ -258,11 +275,15 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     line.addView(View(this), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { setMargins(m, m, m, m) })
                     continue
                 }
-                val b = Ui.button(this, label, if (key in fileButtons) Ui.Kind.YELLOW_RED else Ui.Kind.NAVY_VIOLET) { onButton(key) }
+                val b = Ui.button(this, label, kindOf(key)) { onButton(key) }
                 b.setLineSpacing(0f, 0.9f)
-                // shrink the text to fit instead of breaking a word ("Formul-a")
-                b.maxLines = if (label.contains('\n')) 2 else 1
-                b.setAutoSizeTextTypeUniformWithConfiguration(8, if (label.contains('\n')) 13 else 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                val icon = icons[key]
+                if (icon != null) Ui.withIcon(b, icon)
+                else {
+                    // shrink the text to fit instead of breaking a word ("Formul-a")
+                    b.maxLines = if (label.contains('\n')) 2 else 1
+                    b.setAutoSizeTextTypeUniformWithConfiguration(8, if (label.contains('\n')) 13 else 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                }
                 // Redo has no place of its own: hold Undo
                 if (key == "Undo") b.setOnLongClickListener { if (!busy) needEditing { redo() }; true }
                 buttons[key] = b
@@ -379,8 +400,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     private fun updateButtons() {
         val selecting = if (textMode) pane.selectMode else sheetView.selectMode
         Ui.style(buttons["Start Editing"]!!, if (Session.editing) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
-        Ui.style(buttons["Select"]!!, if (selecting) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
-        buttons["Select"]!!.text = if (selecting) "Select\nON" else "Select"
+        Ui.style(buttons["Select"]!!, if (selecting) Ui.Kind.SELECT_ON else Ui.Kind.SELECT)
+        buttons["Select"]!!.text = if (selecting) "Select ON" else "Select"
         val editOnly = if (textMode) listOf("Paste", "Paragraph", "Insert", "Font", "Stop Editing", "Undo")
             else listOf("Paste", "Insert row", "Insert column", "Formula", "Font", "Stop Editing", "Undo")
         for (k in editOnly) {

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Open: a yellow open folder (the usual "open file" picture). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- back of the folder with its tab -->
+    <path android:fillColor="#FFE0A100" android:strokeColor="#FF7A5200" android:strokeWidth="0.9" android:strokeLineJoin="round"
+        android:pathData="M2,5L8.5,5L10.5,7L19.5,7L19.5,20.5L2,20.5Z" />
+    <!-- a sheet of paper sticking out -->
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF9E9E9E" android:strokeWidth="0.6"
+        android:pathData="M5,8.5L17.5,8.5L17.5,12L5,12Z" />
+    <!-- the front flap, opened forward -->
+    <path android:fillColor="#FFFFD54F" android:strokeColor="#FF7A5200" android:strokeWidth="0.9" android:strokeLineJoin="round"
+        android:pathData="M5.5,11L22.5,11L19,20.5L2,20.5Z" />
+</vector>

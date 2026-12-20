@@ -31,7 +31,12 @@ object Ui {
      * STOP = Cancel / Discard / Delete (yellow on dark red, blue border),
      * GO = OK / Save / Done (dark blue on lime, dark blue border).
      */
-    enum class Kind { YELLOW_RED, NAVY_VIOLET, ACTIVE, STOP, GO }
+    enum class Kind {
+        YELLOW_RED, NAVY_VIOLET, ACTIVE, STOP, GO,
+        /** Toolbar buttons with a picture, in the looks of ShpPointCap: Open light blue, Save lime,
+         *  Exit light red, Undo pink, Select lavender (darker with a red border while on). */
+        OPEN, SAVE, EXIT, UNDO, SELECT, SELECT_ON,
+    }
 
     /** Android 15 draws apps under the status bar and keyboard: pad the page clear of both. */
     fun keepClearOfBars(a: Activity) {
@@ -66,11 +71,22 @@ object Ui {
             Kind.ACTIVE -> Triple(YELLOW, NAVY, NAVY)
             Kind.STOP -> Triple(DARK_RED, BLUE, YELLOW)
             Kind.GO -> Triple(LIME, NAVY, NAVY)
+            Kind.OPEN -> Triple(0xFF90CAF9.toInt(), 0xFF1565C0.toInt(), Color.BLACK)
+            Kind.SAVE -> Triple(0xFFB2FF59.toInt(), 0xFF0D2B6B.toInt(), Color.BLACK)
+            Kind.EXIT -> Triple(0xFFFF8A80.toInt(), 0xFFB71C1C.toInt(), Color.BLACK)
+            Kind.UNDO -> Triple(0xFFF8BBD0.toInt(), 0xFF8B0000.toInt(), Color.BLACK)
+            Kind.SELECT -> Triple(0xFFF3E5F5.toInt(), 0xFF6A1B9A.toInt(), Color.BLACK)
+            Kind.SELECT_ON -> Triple(0xFFCE93D8.toInt(), 0xFFD50000.toInt(), Color.BLACK)
         }
         val pressedFill = when (kind) {
             Kind.NAVY_VIOLET -> VIOLET
             Kind.STOP -> RED
             Kind.GO -> 0xFF76FF03.toInt()
+            Kind.OPEN -> 0xFF64B5F6.toInt()
+            Kind.SAVE -> 0xFF76FF03.toInt()
+            Kind.EXIT -> 0xFFFF5252.toInt()
+            Kind.UNDO -> 0xFFF48FB1.toInt()
+            Kind.SELECT, Kind.SELECT_ON -> 0xFFBA68C8.toInt()
             else -> 0xFFFFC107.toInt()
         }
         val pressed = shape(a, pressedFill, stroke, 3f)
@@ -95,6 +111,24 @@ object Ui {
             style(this, kind)
             setOnClickListener(onClick)
         }
+
+    /**
+     * Puts picture [res] on [b] above its word: the picture [iconDp] tall, the word small.
+     * The word stays so a new user still reads what the button does.
+     */
+    fun withIcon(b: Button, res: Int, iconDp: Float = 22f, textSp: Float = 10f) {
+        val a = b.context as Activity
+        val d = androidx.core.content.ContextCompat.getDrawable(a, res)!!.mutate()
+        val h = dp(a, iconDp).toInt()
+        d.setBounds(0, 0, h * d.intrinsicWidth / d.intrinsicHeight.coerceAtLeast(1), h)
+        b.setCompoundDrawables(null, d, null, null)
+        b.compoundDrawablePadding = 0
+        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeWithDefaults(b, androidx.core.widget.TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
+        b.textSize = textSp
+        b.maxLines = 1
+        b.gravity = Gravity.CENTER
+        b.setPadding(0, dp(a, 2f).toInt(), 0, dp(a, 1f).toInt())
+    }
 
     /** Which look a dialog's bottom button gets, from its label. */
     fun kindFor(label: String): Kind = when (label) {
