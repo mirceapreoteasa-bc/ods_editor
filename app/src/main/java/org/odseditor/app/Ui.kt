@@ -36,6 +36,8 @@ object Ui {
         /** Toolbar buttons with a picture, in the looks of ShpPointCap: Open light blue, Save lime,
          *  Exit light red, Undo pink, Select lavender (darker with a red border while on). */
         OPEN, SAVE, EXIT, UNDO, SELECT, SELECT_ON,
+        /** Stop Editing: a stop sign on white, dark-red border (as Stop navigating in ForestNavigator). */
+        STOP_SIGN,
     }
 
     /** Android 15 draws apps under the status bar and keyboard: pad the page clear of both. */
@@ -77,6 +79,7 @@ object Ui {
             Kind.UNDO -> Triple(0xFFF8BBD0.toInt(), 0xFF8B0000.toInt(), Color.BLACK)
             Kind.SELECT -> Triple(0xFFF3E5F5.toInt(), 0xFF6A1B9A.toInt(), Color.BLACK)
             Kind.SELECT_ON -> Triple(0xFFCE93D8.toInt(), 0xFFD50000.toInt(), Color.BLACK)
+            Kind.STOP_SIGN -> Triple(Color.WHITE, 0xFF8B0000.toInt(), Color.BLACK)
         }
         val pressedFill = when (kind) {
             Kind.NAVY_VIOLET -> VIOLET
@@ -87,6 +90,7 @@ object Ui {
             Kind.EXIT -> 0xFFFF5252.toInt()
             Kind.UNDO -> 0xFFF48FB1.toInt()
             Kind.SELECT, Kind.SELECT_ON -> 0xFFBA68C8.toInt()
+            Kind.STOP_SIGN -> 0xFFFFCDD2.toInt()
             else -> 0xFFFFC107.toInt()
         }
         val pressed = shape(a, pressedFill, stroke, 3f)
@@ -113,21 +117,51 @@ object Ui {
         }
 
     /**
-     * Puts picture [res] on [b] above its word: the picture [iconDp] tall, the word small.
-     * The word stays so a new user still reads what the button does.
+     * Puts picture [res] on the right of [b], [fraction] of the button's height tall (so it grows
+     * with the button on every phone), and the word on the left in small letters, drawn a little
+     * narrower than usual so it looks tall. The word shrinks to fit the room the picture leaves.
      */
-    fun withIcon(b: Button, res: Int, iconDp: Float = 22f, textSp: Float = 10f) {
+    fun withIcon(b: Button, res: Int, fraction: Float = 0.85f) {
         val a = b.context as Activity
         val d = androidx.core.content.ContextCompat.getDrawable(a, res)!!.mutate()
-        val h = dp(a, iconDp).toInt()
-        d.setBounds(0, 0, h * d.intrinsicWidth / d.intrinsicHeight.coerceAtLeast(1), h)
-        b.setCompoundDrawables(null, d, null, null)
-        b.compoundDrawablePadding = 0
-        androidx.core.widget.TextViewCompat.setAutoSizeTextTypeWithDefaults(b, androidx.core.widget.TextViewCompat.AUTO_SIZE_TEXT_TYPE_NONE)
-        b.textSize = textSp
-        b.maxLines = 1
+        b.isAllCaps = false
+        b.text = b.text.toString().lowercase()
+        b.textScaleX = 0.8f
+        b.maxLines = 2
         b.gravity = Gravity.CENTER
-        b.setPadding(0, dp(a, 2f).toInt(), 0, dp(a, 1f).toInt())
+        val pad = dp(a, 4f).toInt()
+        b.setPadding(pad, 0, pad, 0)
+        b.compoundDrawablePadding = dp(a, 2f).toInt()
+        b.setAutoSizeTextTypeUniformWithConfiguration(7, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        b.setCompoundDrawables(null, null, d, null)
+        b.addOnLayoutChangeListener { _, l, t, r, bottom, _, _, _, _ ->
+            var h = ((bottom - t) * fraction).toInt()
+            var w = h * d.intrinsicWidth / d.intrinsicHeight.coerceAtLeast(1)
+            val maxW = ((r - l) * 0.5f).toInt()          // leave at least half the width to the word
+            if (w > maxW) { h = h * maxW / w.coerceAtLeast(1); w = maxW }
+            if (h > 0 && (d.bounds.width() != w || d.bounds.height() != h)) {
+                d.setBounds(0, 0, w, h)
+                b.post { b.setCompoundDrawables(null, null, d, null) }
+            }
+        }
+    }
+
+    /**
+     * Picture [res] alone on [b], centred, [fraction] of the button's height; no word on the face
+     * (the word stays as the description screen readers say).
+     */
+    fun iconOnly(b: Button, res: Int, fraction: Float = 0.95f) {
+        val a = b.context as Activity
+        b.contentDescription = b.text.toString().replace('\n', ' ')
+        b.text = ""
+        val layer = android.graphics.drawable.LayerDrawable(arrayOf(
+            androidx.core.content.ContextCompat.getDrawable(a, res)!!.mutate()))
+        layer.setLayerGravity(0, Gravity.CENTER)
+        b.foreground = layer
+        b.addOnLayoutChangeListener { _, l, t, r, bottom, _, _, _, _ ->
+            val side = minOf(((bottom - t) * fraction).toInt(), r - l)
+            if (layer.getLayerWidth(0) != side) { layer.setLayerSize(0, side, side); b.invalidate() }
+        }
     }
 
     /** Which look a dialog's bottom button gets, from its label. */

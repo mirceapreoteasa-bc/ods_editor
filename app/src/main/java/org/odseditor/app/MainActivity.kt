@@ -235,6 +235,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         "Open" to R.drawable.ic_open_folder, "Save" to R.drawable.ic_save_floppy,
         "Copy" to R.drawable.ic_copy_pages, "Paste" to R.drawable.ic_paste_clipboard,
         "Undo" to R.drawable.ic_undo_arrow, "Select" to R.drawable.ic_select_feature,
+        "Start Editing" to R.drawable.ic_edit_grid,
     )
 
     private fun kindOf(key: String): Ui.Kind = when (key) {
@@ -243,6 +244,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         "Exit" -> Ui.Kind.EXIT
         "Undo" -> Ui.Kind.UNDO
         "Select" -> Ui.Kind.SELECT
+        "Stop Editing" -> Ui.Kind.STOP_SIGN
         in fileButtons -> Ui.Kind.YELLOW_RED
         else -> Ui.Kind.NAVY_VIOLET
     }
@@ -278,7 +280,11 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 val b = Ui.button(this, label, kindOf(key)) { onButton(key) }
                 b.setLineSpacing(0f, 0.9f)
                 val icon = icons[key]
-                if (icon != null) Ui.withIcon(b, icon)
+                if (key == "Stop Editing") Ui.iconOnly(b, R.drawable.ic_stop_sign)
+                else if (icon != null) {
+                    if (key == "Start Editing") { b.contentDescription = key; b.text = "edit" }
+                    Ui.withIcon(b, icon)
+                }
                 else {
                     // shrink the text to fit instead of breaking a word ("Formul-a")
                     b.maxLines = if (label.contains('\n')) 2 else 1
@@ -401,7 +407,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val selecting = if (textMode) pane.selectMode else sheetView.selectMode
         Ui.style(buttons["Start Editing"]!!, if (Session.editing) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
         Ui.style(buttons["Select"]!!, if (selecting) Ui.Kind.SELECT_ON else Ui.Kind.SELECT)
-        buttons["Select"]!!.text = if (selecting) "Select ON" else "Select"
+        buttons["Select"]!!.text = if (selecting) "select\non" else "select"
         val editOnly = if (textMode) listOf("Paste", "Paragraph", "Insert", "Font", "Stop Editing", "Undo")
             else listOf("Paste", "Insert row", "Insert column", "Formula", "Font", "Stop Editing", "Undo")
         for (k in editOnly) {

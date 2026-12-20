@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Start Editing: a tall table grid (portrait) with a red pencil across its right side. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp" android:height="24dp"
+    android:viewportWidth="22" android:viewportHeight="24">
+    <!-- the sheet, header row tinted -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M1,1L14,1L14,23L1,23Z" />
+    <path android:fillColor="#FFBBDEFB" android:pathData="M1,1L14,1L14,4.67L1,4.67Z" />
+    <!-- grid lines: 3 columns, 6 rows -->
+    <path android:strokeColor="#FF78909C" android:strokeWidth="0.7"
+        android:pathData="M5.33,1L5.33,23M9.67,1L9.67,23M1,4.67L14,4.67M1,8.33L14,8.33M1,12L14,12M1,15.67L14,15.67M1,19.33L14,19.33" />
+    <path android:strokeColor="#FF263238" android:strokeWidth="1"
+        android:pathData="M1,1L14,1L14,23L1,23Z" />
+    <!-- the pencil: eraser cap, red body, wooden tip, dark lead -->
+    <path android:fillColor="#FFF8BBD0" android:strokeColor="#FF7F0000" android:strokeWidth="0.5" android:strokeLineJoin="round"
+        android:pathData="M20.6,5.68L18.17,3.9L17.29,5.12L19.71,6.89Z" />
+    <path android:fillColor="#FFD32F2F" android:strokeColor="#FF7F0000" android:strokeWidth="0.5" android:strokeLineJoin="round"
+        android:pathData="M19.71,6.89L17.29,5.12L9.56,15.7L11.98,17.47Z" />
+    <path android:fillColor="#FFF5D0A0" android:strokeColor="#FF7F0000" android:strokeWidth="0.5" android:strokeLineJoin="round"
+        android:pathData="M11.98,17.47L9.56,15.7L9,19Z" />
+    <path android:fillColor="#FF263238" android:pathData="M10.05,18.4L9.25,17.82L9,19Z" />
+</vector>

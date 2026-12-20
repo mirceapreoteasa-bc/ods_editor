@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Paste: a clipboard with a sheet on it. -->
+<!-- Paste: a grey clipboard with a white sheet in front of it, lower right, with blue lines. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp"
-    android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFB0855A" android:strokeColor="#FF5D4037" android:strokeWidth="1" android:strokeLineJoin="round"
-        android:pathData="M4,4L20,4L20,22L4,22Z" />
-    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF9E9E9E" android:strokeWidth="0.6"
-        android:pathData="M6.5,7L17.5,7L17.5,20L6.5,20Z" />
-    <path android:strokeColor="#FFBDBDBD" android:strokeWidth="1"
-        android:pathData="M8.5,11L15.5,11M8.5,14L15.5,14M8.5,17L13.5,17" />
-    <path android:fillColor="#FF9E9E9E" android:strokeColor="#FF424242" android:strokeWidth="0.9" android:strokeLineJoin="round"
-        android:pathData="M8.5,2L15.5,2L15.5,6L8.5,6Z" />
+    android:width="18dp" android:height="21dp"
+    android:viewportWidth="18" android:viewportHeight="21">
+    <!-- the clipboard -->
+    <path android:fillColor="#FFCCCCCC" android:strokeColor="#FF4B4B4B" android:strokeWidth="1"
+        android:pathData="M2,1.5L11.5,1.5Q12.5,1.5 12.5,2.5L12.5,15.5L1.5,15.5Q0.5,15.5 0.5,14.5L0.5,2.5Q0.5,1.5 1.5,1.5Z" />
+    <!-- its clip -->
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF4B4B4B" android:strokeWidth="1" android:strokeLineJoin="round"
+        android:pathData="M4.5,3L4.5,1.3Q4.5,0.5 5.3,0.5L7.7,0.5Q8.5,0.5 8.5,1.3L8.5,3Z" />
+    <!-- the sheet in front -->
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FF3D3D3D" android:strokeWidth="1"
+        android:pathData="M6.5,6.5L16.5,6.5Q17.5,6.5 17.5,7.5L17.5,19.5Q17.5,20.5 16.5,20.5L6.5,20.5Q5.5,20.5 5.5,19.5L5.5,7.5Q5.5,6.5 6.5,6.5Z" />
+    <path android:strokeColor="#FFA7A7F1" android:strokeWidth="1"
+        android:pathData="M8,9.5L15,9.5M8,11.5L15,11.5M8,13.5L11.5,13.5" />
 </vector>

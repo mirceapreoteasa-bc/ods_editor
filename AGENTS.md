@@ -117,7 +117,10 @@ before a release-signed APK installs (different key).
   Toolbar since 2026-12-20 (looks and pictures from ShpPointCap, `Ui.Kind` OPEN / SAVE / EXIT /
   UNDO / SELECT): Open = yellow folder on light blue, Save = floppy on lime, Exit = light red,
   Undo = red arrow on pink, Select = rectangle-select on lavender (darker + red border when on),
-  Copy / Paste = pictures on navy. Pictures keep a small word under them (`Ui.withIcon`).
+  Copy / Paste = pictures on navy. `Ui.withIcon`: word on the left in small letters, drawn narrower (`textScaleX` 0.8), picture on
+  the right at 85% of the button height.
+  Start Editing = "edit" + tall table grid with a red pencil (`ic_edit_grid`).
+  Stop Editing = ForestNavigator's stop sign alone (no word) on white, dark-red border (`Ui.iconOnly`).
 - Every command in a menu or page must look like a command button (colors above), never plain
   text: a new user must see it can be tapped.
 - Plain wording in explanations. Commit and push only when asked.
@@ -138,15 +141,20 @@ before a release-signed APK installs (different key).
   so the emulator is very slow: test on the phones.
 - `./gradlew` has lost its executable bit (working tree): use `bash gradlew`.
 - New debug signing key (`~/.android/debug.keystore`, made 2026-12-20): phones with an older
-  debug build must uninstall it once. Done on the Armor 30 Pro (settings restored with run-as);
-  BV5200 Pro and Active 8 Pro still have the 2026-12-13 build.
+  debug build must uninstall it once. Done on the Armor 30 Pro (settings restored with run-as)
+  and on the BV5200 Pro and Active 8 Pro (they had no settings to keep).
+- udev rule `/etc/udev/rules.d/51-android-mediatek.rules` (vendor `0e8d`) lets adb reach the
+  BV5200 Pro; without it adb says "no permissions".
 - The release key `~/keys/ods_editor-release.jks` and the two installer folders
   (`~/Desktop/App_installers`, `~/SOFTWARE/VRI_SOFTWARE/App_installers`) are missing on this PC.
 - The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
 
 ## Latest Build
-- `release/ods_editor-debug.apk`: 2026-12-20 13:16 (new debug key): toolbar pictures and
-  ShpPointCap colours (commit a27b666). Installed on the Armor 30 Pro only. No installer-folder
+- `release/ods_editor-debug.apk`: 2026-12-20 13:48 (new debug key): "edit" + grid picture on Start Editing; stop sign on Stop Editing; new Paste picture
+  (clipboard with a sheet in front); word left, picture right on Open / Save / Copy / Paste /
+  Undo / Select. Installed on the Active 8 Pro only.
+- 2026-12-20 13:16 build (in `release/archive/`): toolbar pictures and ShpPointCap colours
+  (commit 3c9704a). Installed on all three phones. No installer-folder
   copies (the folders are missing).
 - 2026-12-20 12:50 build (in `release/archive/`): Markdown, RST, DBF, PDF viewer, table widths.
 - 2026-12-13 14:02 build (4.1 MB), copies
