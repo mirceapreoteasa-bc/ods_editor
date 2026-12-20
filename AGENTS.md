@@ -154,8 +154,7 @@ before a release-signed APK installs (different key).
 ## Latest Build
 - `release/ods_editor-debug.apk`: 2026-12-20 14:05 (new debug key): new app icon, STOP letters, "edit" + grid
   picture, stop sign, new Paste picture, word left / picture right (one line, shrinks to fit).
-  Installed on the Armor 30 Pro; the Active 8 Pro has the 14:00 build (words may split), the
-  BV5200 Pro the 13:16 build.
+  Installed on all three phones.
 - 2026-12-20 13:16 build (in `release/archive/`): toolbar pictures and ShpPointCap colours
   (commit 3c9704a). Installed on all three phones. No installer-folder
   copies (the folders are missing).
