@@ -407,7 +407,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val selecting = if (textMode) pane.selectMode else sheetView.selectMode
         Ui.style(buttons["Start Editing"]!!, if (Session.editing) Ui.Kind.ACTIVE else Ui.Kind.NAVY_VIOLET)
         Ui.style(buttons["Select"]!!, if (selecting) Ui.Kind.SELECT_ON else Ui.Kind.SELECT)
-        buttons["Select"]!!.text = if (selecting) "select\non" else "select"
+        buttons["Select"]!!.apply { text = if (selecting) "select\non" else "select"; maxLines = if (selecting) 2 else 1 }
         val editOnly = if (textMode) listOf("Paste", "Paragraph", "Insert", "Font", "Stop Editing", "Undo")
             else listOf("Paste", "Insert row", "Insert column", "Formula", "Font", "Stop Editing", "Undo")
         for (k in editOnly) {

@@ -127,7 +127,8 @@ object Ui {
         b.isAllCaps = false
         b.text = b.text.toString().lowercase()
         b.textScaleX = 0.8f
-        b.maxLines = 2
+        // one line, so a narrow button shrinks the word instead of splitting it ("op / en")
+        b.maxLines = if (b.text.contains('\n')) 2 else 1
         b.gravity = Gravity.CENTER
         val pad = dp(a, 4f).toInt()
         b.setPadding(pad, 0, pad, 0)
