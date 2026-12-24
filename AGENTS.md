@@ -147,11 +147,14 @@ before a release-signed APK installs (different key).
   and on the BV5200 Pro and Active 8 Pro (they had no settings to keep).
 - udev rule `/etc/udev/rules.d/51-android-mediatek.rules` (vendor `0e8d`) lets adb reach the
   BV5200 Pro; without it adb says "no permissions".
-- The release key `~/keys/ods_editor-release.jks` and the two installer folders
-  (`~/Desktop/App_installers`, `~/SOFTWARE/VRI_SOFTWARE/App_installers`) are missing on this PC.
+- The release key `~/keys/ods_editor-release.jks` is back on this PC (2026-12-23; its certificate matches
+  the 0.1.0 release). The two installer folders (`~/Desktop/App_installers`,
+  `~/SOFTWARE/VRI_SOFTWARE/App_installers`) are still missing.
 - The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
 
 ## Latest Build
+- `release/ods_editor-0.2.0.apk`: 2026-12-23, versionCode 2, release-signed with the 0.1.0 key, same code as the
+  14:05 debug build. For the GitHub release v0.2.0 (notes in `release/RELEASE_NOTES_0.2.0.md`). Not yet installed on a phone.
 - `release/ods_editor-debug.apk`: 2026-12-20 14:05 (new debug key): new app icon, STOP letters, "edit" + grid
   picture, stop sign, new Paste picture, word left / picture right (one line, shrinks to fit).
   Installed on all three phones.
