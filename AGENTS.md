@@ -167,7 +167,8 @@ before a release-signed APK installs (different key).
 ## Latest Build
 - `release/ods_editor-0.3.0.apk`: 2026-12-23, versionCode 4, release-signed. Saves .dbf and .rst; navy strip behind the
   status bar on Android 15 (`Ui.keepClearOfBars`); PDF viewer button words shrink to fit (`Ui.shrinkToFit`).
-  On the Armor 30 Pro and BV5200 Pro. The Active 8 Pro still has the debug build. (0.2.1 was never published.)
+  Published 2026-12-23. On the Armor 30 Pro, BV5200 Pro, Active 8 Pro
+  and Blackview Tab 8E (Android 10). (0.2.1 was never published.)
 - `release/ods_editor-0.2.0.apk`: 2026-12-23, versionCode 2, release-signed with the 0.1.0 key, same code as the
   14:05 debug build. For the GitHub release v0.2.0 (notes in `release/RELEASE_NOTES_0.2.0.md`). Published there 2026-12-23.
 - `release/ods_editor-debug.apk`: 2026-12-20 14:05 (new debug key): new app icon, STOP letters, "edit" + grid
