@@ -16,7 +16,7 @@ import org.odseditor.core.convert.TableData
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** Markdown (read + write), reStructuredText and dBase (read only). */
+/** Markdown, reStructuredText and dBase: reading, and writing Markdown (the other two: SaveInPlaceTest). */
 class MoreFormatsTest {
 
     private val sample = """
@@ -253,10 +253,10 @@ class MoreFormatsTest {
         assertTrue(ps.any { it.text == "Its definition." })
         assertFalse(ps.any { it.text.contains("comment") })
         assertTrue(ps.any { it.text == "line one\nline two" })
-        // opens through Formats too, read only
+        // opens through Formats too
         val o = Formats.open(rst.toByteArray(), "a.rst")
         assertEquals(DocFormat.RST, o.format)
-        assertFalse(o.format.writable)
+        assertEquals(rst, o.original)
     }
 
     // ------------------------------------------------------------------ dBase
@@ -298,7 +298,6 @@ class MoreFormatsTest {
     fun dbfOpensAsSheet() {
         val o = Formats.open(dbf(deleted = true), "trees.dbf")
         assertEquals(DocFormat.DBF, o.format)
-        assertFalse(o.format.writable)
         val sh = o.sheet!!.sheets[0]
         assertEquals("trees", sh.name)
         assertEquals("NAME", sh.info(0, 0).input)
@@ -316,7 +315,7 @@ class MoreFormatsTest {
     }
 
     @Test
-    fun dbfIsReadOnly() {
+    fun dbfNeedsItsTableToBeSaved() {
         val o = Formats.open(dbf(), "trees.dbf")
         assertThrows(OdsFormatException::class.java) { Formats.save(o.sheet, null, DocFormat.DBF, null) }
         // Save As .ods works

@@ -6,7 +6,7 @@ import org.odseditor.core.ParaKind
 import org.odseditor.core.TextLook
 
 /**
- * reStructuredText (.rst), read only, into the text model: section titles (the first title
+ * reStructuredText (.rst) into the text model, to show it (it is edited as its source text): section titles (the first title
  * style found is Heading 1, the next Heading 2, the rest Heading 3), paragraphs, bullet and
  * numbered lists, literal blocks (after "::") and code directives as code, notes / warnings
  * with their label in bold, grid / simple / list / csv tables, field lists, definition lists,

@@ -65,8 +65,8 @@ text (`.txt`) and Markdown (`.md`), shows reStructuredText (`.rst`) and dBase ta
 | `.doc` Word 97–2003 | yes | yes | Text, headings, fonts, colours, tables and lists. Pictures become "[picture]". |
 | `.txt` plain text | yes | yes | Keeps the file's character set and line endings. |
 | `.md` Markdown | yes | yes | Headings, bold, italic, strike, code, links, lists, tables. Parts you did not change keep their Markdown text exactly as it was. |
-| `.rst` reStructuredText | yes | no | Read only: titles, lists, code, notes, tables, links. Save As keeps a copy in another format. |
-| `.dbf` dBase table | yes | no | Read only, as a spreadsheet (field names in the first row). Also the `.dbf` of a Shapefile. Save As keeps a copy. |
+| `.rst` reStructuredText | yes | yes | Shown formatted (titles, lists, code, notes, tables, links); Start Editing shows its own text, which is saved exactly. |
+| `.dbf` dBase table | yes | yes | As a spreadsheet (field names in the first row). Also the `.dbf` of a Shapefile. Values can be changed; records and fields are not added, removed or moved. Only the changed cells are written. |
 | `.pdf` | view | no | Opens in a PDF viewer: scroll, pinch or double-tap to zoom, Go to page. |
 | `.dat` text data files | yes | no | Read only; Save As keeps a copy in another format. |
 

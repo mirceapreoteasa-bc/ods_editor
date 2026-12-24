@@ -20,8 +20,8 @@ android {
         // Android 8 and newer: Armor 30 Pro (15), BV5200 Pro (12), Android 9 phones
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.3.0"
     }
 
     signingConfigs {

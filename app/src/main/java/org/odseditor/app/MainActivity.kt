@@ -25,6 +25,7 @@ import org.odseditor.core.CellRange
 import org.odseditor.core.CellRef
 import org.odseditor.core.OdsDocument
 import org.odseditor.core.OdsFormatException
+import org.odseditor.core.OdsSheet
 import org.odseditor.core.OdtDocument
 import org.odseditor.core.ParaAlign
 import org.odseditor.core.ParaKind
@@ -33,6 +34,7 @@ import org.odseditor.core.StyleChange
 import org.odseditor.core.formula.FormulaException
 import org.odseditor.core.formula.FunctionList
 import org.odseditor.core.formula.Syntax
+import org.odseditor.core.convert.Dbf
 import org.odseditor.core.convert.DocFormat
 import org.odseditor.core.convert.Formats
 import org.odseditor.core.convert.TextEncoding
@@ -53,8 +55,12 @@ object Session {
     var format: DocFormat = DocFormat.ODS
     /** Text files: character set and line endings to keep. */
     var encoding: TextEncoding? = null
-    /** Markdown: the text as opened, so Save keeps the parts that were not changed. */
+    /** Markdown: the text as opened, so Save keeps the parts that were not changed. .rst: its source text. */
     var original: String? = null
+    /** .dbf: the table as opened or last saved, into which Save writes the changed cells. */
+    var dbf: Dbf.Table? = null
+    /** .rst: true while [text] is its source text (to edit), false while it is shown formatted. */
+    var source = false
     /** Formats whose "what is lost" note was already shown for this document. */
     val noted = HashSet<DocFormat>()
     var clip: Clip? = null
@@ -106,7 +112,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
             Session.uri = null
             Session.name = "New spreadsheet.ods"
-            Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.noted.clear()
+            Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
         }
         showDocument(keepSelection = savedInstanceState != null)
         // the app was closed with unsaved changes: offer them back before anything else
@@ -142,8 +148,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val bytes = runCatching { Session.text?.save(markSaved = false) ?: Session.doc!!.save(markSaved = false) }.getOrNull() ?: return
         keptDoc = d; keptVersion = version
         val uri = Session.uri; val name = Session.name; val kind = if (textMode) "odt" else "ods"; val sheet = Session.sheet
-        val format = Session.format; val enc = Session.encoding
-        io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet, format, enc) } }
+        val format = Session.format; val enc = Session.encoding; val table = Session.dbf?.bytes
+        io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet, format, enc, table) } }
     }
 
     /** The document was saved or closed: the recovery copy is not needed. */
@@ -171,8 +177,10 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     else { Session.doc = d as OdsDocument; Session.text = null; d.markModified() }
                     Session.uri = info.uri; Session.name = info.name; Session.sheet = info.sheet
                     Session.format = info.format?.takeIf { it.sheet == (d is OdsDocument) } ?: if (d is OdtDocument) DocFormat.ODT else DocFormat.ODS
-                    Session.encoding = info.encoding; Session.original = null; Session.noted.clear()
+                    Session.encoding = info.encoding; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
+                    Session.source = Session.format == DocFormat.RST   // only its source text is ever changed
                     Session.editing = Session.format.writable
+                    if (Session.format == DocFormat.DBF) Session.dbf = runCatching { recovery.table()?.let { Dbf.Table(it) } }.getOrNull()
                     showDocument()
                     toast("Recovered. Save it to keep the changes in the file.")
                 }.onFailure { e -> Ui.message(this, "Could not recover", e.message ?: e.toString()) }
@@ -378,7 +386,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             b.setOnLongClickListener { if (!busy) sheetMenu(i); true }
             tabs.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h).apply { setMargins(m, m, m, m) })
         }
-        if (Session.editing) {
+        if (Session.editing && Session.format != DocFormat.DBF) {
             val add = Ui.button(this, "+ Sheet", Ui.Kind.YELLOW_RED) { addSheet() }
             add.textSize = 13f
             add.setPadding(Ui.dp(this, 12f).toInt(), 0, Ui.dp(this, 12f).toInt(), 0)
@@ -463,11 +471,29 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 .setNegativeButton("Cancel", null).show()
             return
         }
+        if (Session.format == DocFormat.DBF) Session.dbf?.readOnlyReason?.let { why ->
+            Ui.Builder(this).setTitle("This table cannot be edited").setMessage("$why\n\nUse Save As to keep a copy (.ods, .xlsx, .xls) and edit that.")
+                .setPositiveButton("Save As") { _, _ -> saveAs() }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
+        // the formatted view of a .rst leaves things out (comments, link names): its own text is edited
+        val toSource = Session.format == DocFormat.RST && !Session.source && Session.original != null
+        if (toSource) { Session.text = Formats.rstSource(Session.original!!); Session.source = true; showDocument() }
         Session.editing = true
         updateButtons(); updateStatus()
-        if (textMode) { toast("Editing on: tap a paragraph and type"); return }
+        if (textMode) { toast(if (Session.source) "Editing the .rst text itself; Stop shows it formatted" else "Editing on: tap a paragraph and type"); return }
         buildTabs()
         toast("Editing on: tap a cell, type, press OK")
+    }
+
+    /** A .rst that is saved and not being edited is shown formatted again. */
+    private fun showFormatted() {
+        if (!Session.source || Session.editing || modifiedNow) return
+        Session.original = Formats.sourceText(Session.text!!)
+        Session.text = Formats.rstDocument(Session.original!!)
+        Session.source = false
+        showDocument()
     }
 
     private fun stopEditing() {
@@ -476,7 +502,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         fun stop() {
             Session.editing = false
             hideKeyboard()
-            if (textMode) { updateButtons(); updateStatus(); return }
+            if (textMode) { updateButtons(); updateStatus(); showFormatted(); return }
             updateButtons(); updateStatus(); buildTabs()
             onSelectionChanged(sheetView.anchorR, sheetView.anchorC, sheetView.range)
         }
@@ -498,7 +524,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             return
         }
         try {
-            doc.setInput(Session.sheet, r, c, text, prefs.recalculate)
+            setTyped(r, c, text, prefs.recalculate)
         } catch (e: FormulaException) {
             Ui.message(this, "Formula not understood", "${e.message}\n\nThe cell was not changed.")
             return
@@ -510,6 +536,24 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         updateStatus()
         if (moveDown) { sheetView.select(r + 1, c); sheetView.reveal(r + 1, c) }
         else onSelectionChanged(r, c, sheetView.range)
+    }
+
+    /** Puts [typed] into a cell. In a .dbf the field decides: text stays text, and what it cannot hold is refused here. */
+    private fun setTyped(r: Int, c: Int, typed: String, recalc: Boolean) {
+        val table = Session.dbf ?: return doc.setInput(Session.sheet, r, c, typed, recalc)
+        val s = table.input(r, c, typed)
+        val value = if (s.startsWith("=")) null else OdsSheet.parseInput(s)
+        // a formula is checked when its value is known, on Save
+        (if (value != null || r == 0) table.problem(r, c, value ?: org.odseditor.core.Value.Text(s)) else null)
+            ?.let { throw OdsFormatException("${CellRef.name(r, c)}: $it") }
+        doc.setInput(Session.sheet, r, c, s, recalc)
+    }
+
+    /** True (after saying why) when the open file is a .dbf: its rows, fields and sheet stay as they are. */
+    private fun fixedTable(): Boolean {
+        if (Session.format != DocFormat.DBF) return false
+        Ui.message(this, "The table keeps its shape", "In a .dbf the app changes values only. Rows and columns are not added, deleted or moved: in a Shapefile each record belongs to one shape.\n\nTo change more, use Save As .ods and edit that copy.")
+        return true
     }
 
     private fun format(change: StyleChange) {
@@ -595,6 +639,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
     /** Hold a sheet tab: rename or delete that sheet. */
     private fun sheetMenu(i: Int) {
         if (!Session.editing) { toast("Start Editing to rename or delete sheets"); return }
+        if (fixedTable()) return
         val name = doc.sheets[i].name
         Ui.choose(this, "Sheet $name", listOf("Rename…", "Delete sheet")) { pick ->
             if (pick == 0) {
@@ -654,6 +699,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 }
                 return@choose
             }
+            if (fixedTable()) return@choose
             val recalc = prefs.recalculate
             val at = when (i) {
                 0 -> if (rows) rg.r1 else rg.c1
@@ -769,13 +815,13 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 val dr = r0 - clip.r0; val dc = c0 - clip.c0
                 for ((i, row) in clip.cells.withIndex()) for ((j, cell) in row.withIndex()) {
                     val text = cell.formula?.let { runCatching { Syntax.shift(it, dr, dc) }.getOrDefault(it) } ?: cell.input
-                    doc.setInput(Session.sheet, r0 + i, c0 + j, text, false)
+                    setTyped(r0 + i, c0 + j, text, false)
                     if (clip.doc === doc) doc.setStyleName(Session.sheet, r0 + i, c0 + j, cell.styleName)
                     count++
                 }
             } else if (sys != null) {
                 for ((i, line) in sys.trimEnd('\n', '\r').split(Regex("\r?\n")).withIndex()) for ((j, v) in line.split('\t').withIndex()) {
-                    doc.setInput(Session.sheet, r0 + i, c0 + j, v, false)
+                    setTyped(r0 + i, c0 + j, v, false)
                     count++
                 }
             } else { toast("Nothing to paste"); return@batch }
@@ -819,7 +865,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = null
         Session.uri = null
         Session.name = "New document.odt"
-        Session.format = DocFormat.ODT; Session.encoding = null; Session.original = null; Session.noted.clear()
+        Session.format = DocFormat.ODT; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
         Session.editing = true
         dropRecoveryCopy()
         showDocument()
@@ -832,7 +878,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
         Session.uri = null
         Session.name = "New spreadsheet.ods"
-        Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.noted.clear()
+        Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
         Session.sheet = 0
         Session.editing = true
         dropRecoveryCopy()
@@ -855,12 +901,16 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
 
     /** Save As: first the kind of file (the current one first), then where. */
     private fun saveAs() {
-        val choices = DocFormat.saveChoices(sheet = !textMode).sortedBy { if (it == Session.format) 0 else 1 }
+        val choices = DocFormat.saveChoices(sheet = !textMode, current = Session.format).sortedBy { if (it == Session.format) 0 else 1 }
         // the note comes before the file picker: the picker makes the file, Cancel after it would leave it empty
         Ui.choose(this, "Save As", choices.map { it.label }, Ui.Kind.YELLOW_RED) { k -> withLossNote(choices[k]) { saveAs(choices[k]) } }
     }
 
     private fun saveAs(format: DocFormat) {
+        // a value the table cannot hold is told before the picker, which would leave an empty file
+        if (format == DocFormat.DBF) try { Formats.save(Session.doc, null, format, null, markSaved = false, dbf = Session.dbf) } catch (e: Exception) {
+            Ui.message(this, "Could not save", e.message ?: e.toString()); return
+        }
         val ext = "." + format.ext
         val base = Session.name.ifBlank { if (textMode) "Document" else "Spreadsheet" }
             .let { if (it.endsWith(ext, true)) it else it.substringBeforeLast('.', it) + ext }
@@ -946,7 +996,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     val name = shownName ?: "${if (o.text != null) "Document" else "Spreadsheet"}.${o.format.ext}"
                     if (o.text != null) { Session.text = o.text; Session.doc = null } else { Session.doc = o.sheet; Session.text = null }
                     Session.uri = uri; Session.name = name; Session.sheet = 0
-                    Session.format = o.format; Session.encoding = o.encoding; Session.original = o.original; Session.noted.clear()
+                    Session.format = o.format; Session.encoding = o.encoding; Session.original = o.original; Session.dbf = o.dbf; Session.source = false; Session.noted.clear()
                     Session.editing = false
                     sheetView.selectMode = false
                     if (pane.selectMode) pane.toggleSelect()
@@ -993,10 +1043,17 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         hideKeyboard()
         busy = true
         status.text = "Saving…"
-        val txt = Session.text
+        // the source text of a .rst saved as another kind of document: formatted first
+        val unwrap = Session.source && format != DocFormat.RST && format != DocFormat.TXT
         val sheetDoc = Session.doc
+        val oldFormat = Session.format
         val oldEncoding = Session.encoding
-        val (bytes, encoding) = try { Formats.save(sheetDoc, txt, format, oldEncoding, original = Session.original) } catch (e: Exception) {
+        val original = Session.original.takeIf { oldFormat == format }
+        val txt: OdtDocument?
+        val (bytes, encoding) = try {
+            txt = if (unwrap) Formats.rstDocument(Formats.sourceText(Session.text!!)) else Session.text
+            Formats.save(sheetDoc, txt, format, oldEncoding, original = original, dbf = Session.dbf, source = Session.source)
+        } catch (e: Exception) {
             busy = false; updateStatus()
             Ui.message(this, "Could not save", e.message ?: e.toString()); return
         }
@@ -1011,13 +1068,19 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 busy = false
                 r.onSuccess {
                     Session.uri = uri; Session.name = name; Session.format = format
-                    if (format == DocFormat.TXT || format == DocFormat.MD) Session.encoding = encoding
+                    val asText = format == DocFormat.TXT || format == DocFormat.MD || format == DocFormat.RST
+                    if (asText) Session.encoding = encoding
+                    if (format != oldFormat) Session.original = null
+                    Session.dbf = if (format == DocFormat.DBF) Dbf.Table(bytes) else null
+                    if (format != DocFormat.RST) Session.source = false
+                    if (unwrap) { Session.text = txt; showDocument() }
                     prefs.addRecent(uri, name)
                     if (!modifiedNow) dropRecoveryCopy()
                     updateStatus()
-                    if ((format == DocFormat.TXT || format == DocFormat.MD) && oldEncoding != null && encoding?.charset != oldEncoding.charset)
+                    if (asText && oldEncoding != null && encoding?.charset != oldEncoding.charset)
                         Ui.message(this, "Saved $name", "The text now has characters ${oldEncoding.charset} cannot hold, so the file was saved as ${encoding?.charset}.")
                     else toast("Saved $name")
+                    showFormatted()
                     after?.invoke()
                 }.onFailure { e ->
                     txt?.markModified() ?: sheetDoc?.markModified()

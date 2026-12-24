@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.OverScroller
@@ -64,7 +65,10 @@ class PdfActivity : AppCompatActivity() {
             isBaselineAligned = false
         }
         val h = Ui.dp(this, 48f).toInt()
-        fun add(b: View) = bar.addView(b, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = Ui.dp(this@PdfActivity, 4f).toInt() })
+        fun add(b: Button) {
+            Ui.shrinkToFit(b)
+            bar.addView(b, LinearLayout.LayoutParams(0, h, 1f).apply { marginEnd = Ui.dp(this@PdfActivity, 4f).toInt() })
+        }
         add(Ui.button(this, "Open…", Ui.Kind.YELLOW_RED) { setResult(RESULT_OPEN_OTHER); finish() })
         add(Ui.button(this, "Go to page", Ui.Kind.NAVY_VIOLET) { goToPage() })
         add(Ui.button(this, "Fit width", Ui.Kind.NAVY_VIOLET) { view.fitWidth() })

@@ -9,9 +9,11 @@ import java.nio.charset.CodingErrorAction
 
 /**
  * How a plain text file was stored, so saving writes it back the same way: the character set,
- * whether it began with a byte-order mark, and the line ending ("\r\n", "\n" or "\r").
+ * whether it began with a byte-order mark, the line ending ("\r\n", "\n" or "\r"), and whether
+ * the last line had one.
  */
-data class TextEncoding(val charset: String = "UTF-8", val bom: Boolean = false, val newline: String = System.lineSeparator().let { if (it == "\r\n") it else "\n" }) {
+data class TextEncoding(val charset: String = "UTF-8", val bom: Boolean = false, val newline: String = System.lineSeparator().let { if (it == "\r\n") it else "\n" },
+                        val finalNewline: Boolean = true) {
     companion object { val DEFAULT = TextEncoding("UTF-8", false, "\n") }
 }
 
@@ -47,7 +49,7 @@ object PlainText {
             cr >= 0 -> "\r"
             else -> TextEncoding.DEFAULT.newline
         }
-        return text to TextEncoding(cs, bom, newline)
+        return text to TextEncoding(cs, bom, newline, text.endsWith('\n') || text.endsWith('\r'))
     }
 
     /** True when the bytes look like text (no NUL bytes outside UTF-16, few control characters). */
@@ -106,7 +108,7 @@ object PlainText {
     fun encode(text: String, enc: TextEncoding): ByteArray {
         val body = text.replace("\r\n", "\n").replace('\r', '\n').let { t ->
             if (enc.newline == "\n") t else t.replace("\n", enc.newline)
-        } + enc.newline
+        } + if (enc.finalNewline) enc.newline else ""
         val cs = runCatching { Charset.forName(enc.charset) }.getOrDefault(Charsets.UTF_8)
         val bytes = body.toByteArray(cs)
         if (!enc.bom) return bytes

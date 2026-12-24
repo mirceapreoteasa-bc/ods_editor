@@ -15,10 +15,10 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
     DOC("doc", Doc.MIME, false, true, "Word 97–2003 document (.doc)"),
     TXT("txt", "text/plain", false, true, "Plain text (.txt)"),
     MD("md", Markdown.MIME, false, true, "Markdown (.md)"),
-    /** reStructuredText: read only. */
-    RST("rst", "text/x-rst", false, false, "reStructuredText (.rst, read only)"),
-    /** dBase tables (also the attribute table of a Shapefile): read only. */
-    DBF("dbf", Dbf.MIME, true, false, "dBase table (.dbf, read only)"),
+    /** reStructuredText: shown formatted, edited and saved as its source text. */
+    RST("rst", "text/x-rst", false, true, "reStructuredText (.rst)"),
+    /** dBase tables (also the attribute table of a Shapefile): cells can be changed, the table itself not. */
+    DBF("dbf", Dbf.MIME, true, true, "dBase table (.dbf)"),
     /** BAF_cap's ground-call files: plain text with another extension. Read only. */
     DAT("dat", "text/plain", false, false, "BAF_cap data file (.dat, read only)");
 
@@ -37,8 +37,12 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
             }
         }
 
-        /** What to offer in Save As for a spreadsheet / a text document. */
-        fun saveChoices(sheet: Boolean) = entries.filter { it.sheet == sheet && it.writable }
+        /**
+         * What to offer in Save As for a spreadsheet / a text document that came from [current].
+         * .dbf and .rst are only copies of an opened one: they are not made from other documents.
+         */
+        fun saveChoices(sheet: Boolean, current: DocFormat? = null) =
+            entries.filter { it.sheet == sheet && it.writable && ((it != DBF && it != RST) || it == current) }
 
         /** Every MIME type the Open picker should offer. */
         val openMimes = arrayOf(
@@ -58,10 +62,12 @@ class Opened(
     val format: DocFormat,
     /** For text files: character set and line endings to keep when saving. */
     val encoding: TextEncoding? = null,
-    /** For Markdown: the text as read, so saving keeps the parts that were not changed. */
+    /** For Markdown: the text as read, so saving keeps the parts that were not changed. For .rst: its source, to edit. */
     val original: String? = null,
     /** Something to tell the user once the file is open (e.g. "only the first rows were read"), or null. */
     val note: String? = null,
+    /** For .dbf: the table as read, into which the changed cells are written. */
+    val dbf: Dbf.Table? = null,
 )
 
 object Formats {
@@ -112,7 +118,7 @@ object Formats {
             DocFormat.DOC -> Opened(null, OdtDocument.load(OdfBuild.odt(Doc.read(bytes))), f)
             DocFormat.TXT, DocFormat.DAT -> {
                 val (text, enc) = PlainText.decode(bytes)
-                Opened(null, OdtDocument.load(OdfBuild.odt(PlainText.toDoc(text).let { TextDocData(it.blocks, 11f, if (f == DocFormat.DAT) "Liberation Mono" else null) })), f, enc)
+                Opened(null, plainDocument(text, f == DocFormat.DAT), f, enc)
             }
             DocFormat.MD -> {
                 val (text, enc) = PlainText.decode(bytes)
@@ -120,33 +126,54 @@ object Formats {
             }
             DocFormat.RST -> {
                 val (text, enc) = PlainText.decode(bytes)
-                Opened(null, OdtDocument.load(OdfBuild.odt(Rst.read(text))), f, enc)
+                Opened(null, rstDocument(text), f, enc, original = text)
             }
             DocFormat.DBF -> {
                 val (wb, note) = Dbf.read(bytes, name)
-                Opened(OdsDocument.load(OdfBuild.ods(wb)), null, f, note = note)
+                Opened(OdsDocument.load(OdfBuild.ods(wb)), null, f, note = note, dbf = Dbf.Table(bytes))
             }
         }
     }
 
+    private fun plainDocument(text: String, mono: Boolean) =
+        OdtDocument.load(OdfBuild.odt(TextDocData(PlainText.toDoc(text).blocks, 11f, if (mono) Markdown.MONO else null)))
+
+    /** A .rst file as it is shown: titles, lists and tables formatted. */
+    fun rstDocument(text: String): OdtDocument = OdtDocument.load(OdfBuild.odt(Rst.read(text)))
+
+    /** A .rst file as it is edited: its own text, line by line. The formatted view leaves out comments and link names. */
+    fun rstSource(text: String): OdtDocument = plainDocument(text, true)
+
+    /** The text of a document that shows source text ([rstSource]). */
+    fun sourceText(doc: OdtDocument): String = PlainText.fromDoc(Extract.text(doc))
+
     /**
      * The bytes of [sheet] or [text] in [format]. Marks the document saved when [markSaved].
      * Text files keep [encoding]; when an edit brought in characters the old character set
-     * cannot hold, UTF-8 is used instead (the second value says so).
+     * cannot hold, UTF-8 is used instead (the second value says so). [dbf] is the table a .dbf
+     * came from. A .rst is written from its source text ([source]: [text] is that), else as it was.
      */
-    fun save(sheet: OdsDocument?, text: OdtDocument?, format: DocFormat, encoding: TextEncoding?, markSaved: Boolean = true, original: String? = null): Pair<ByteArray, TextEncoding?> {
+    fun save(sheet: OdsDocument?, text: OdtDocument?, format: DocFormat, encoding: TextEncoding?, markSaved: Boolean = true, original: String? = null,
+             dbf: Dbf.Table? = null, source: Boolean = false): Pair<ByteArray, TextEncoding?> {
         if (!format.writable) throw OdsFormatException("${format.label}: this kind of file is not written by the app. Use Save As")
         val out: Pair<ByteArray, TextEncoding?> = when (format) {
             DocFormat.ODS -> (sheet ?: wrong(format)).save(markSaved) to null
             DocFormat.ODT -> (text ?: wrong(format)).save(markSaved) to null
             DocFormat.XLSX -> Xlsx.write(Extract.workbook(sheet ?: wrong(format))) to null
             DocFormat.XLS -> Xls.write(Extract.workbook(sheet ?: wrong(format))) to null
-            DocFormat.DBF -> wrong(format)
+            DocFormat.DBF -> {
+                val table = dbf ?: throw OdsFormatException("The .dbf file as it was before could not be read, so the changes cannot be put into it. Use Save As to keep them as .ods")
+                table.write((sheet ?: wrong(format)).sheets[0]) to null
+            }
             DocFormat.DOCX -> Docx.write(Extract.text(text ?: wrong(format))) to null
             DocFormat.DOC -> Doc.write(Extract.text(text ?: wrong(format))) to null
             DocFormat.TXT, DocFormat.DAT, DocFormat.MD, DocFormat.RST -> {
                 val doc = Extract.text(text ?: wrong(format))
-                val s = if (format == DocFormat.MD) Markdown.write(doc, original) else PlainText.fromDoc(doc)
+                val s = when {
+                    format == DocFormat.MD -> Markdown.write(doc, original)
+                    format == DocFormat.RST && !source -> PlainText.fromDoc(PlainText.toDoc(original ?: wrong(format)))
+                    else -> PlainText.fromDoc(doc)
+                }
                 var enc = encoding ?: TextEncoding.DEFAULT
                 if (!PlainText.fits(s, enc)) enc = enc.copy(charset = "UTF-8", bom = false)
                 PlainText.encode(s, enc) to enc
@@ -160,7 +187,8 @@ object Formats {
 
     /** What is lost when saving in [format], for a one-time note; null when nothing worth saying. */
     fun lossNote(format: DocFormat): String? = when (format) {
-        DocFormat.ODS, DocFormat.ODT, DocFormat.DAT, DocFormat.RST, DocFormat.DBF -> null
+        DocFormat.ODS, DocFormat.ODT, DocFormat.DAT, DocFormat.RST -> null
+        DocFormat.DBF -> "Saved as .dbf: only the values you changed are written; all else in the table stays as it was. Formulas are saved as their value, and fonts, colours and widths are not kept."
         DocFormat.MD -> "Saved as Markdown: headings, bold, italic, strike, code, links, lists and tables are kept. Parts you did not change keep their Markdown text as it was. Fonts, colours, sizes, underline, alignment and pictures are not kept."
         DocFormat.XLSX -> "Saved as .xlsx: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Charts, comments, conditional formatting and other Excel extras in the original file are not."
         DocFormat.XLS -> "Saved as .xls: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Formulas using named ranges are saved as their value. Charts and comments are not kept."

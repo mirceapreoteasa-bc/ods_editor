@@ -40,14 +40,30 @@ object Ui {
         STOP_SIGN,
     }
 
-    /** Android 15 draws apps under the status bar and keyboard: pad the page clear of both. */
+    /**
+     * Android 15 draws apps under the status bar and keyboard: pad the page clear of both. It also
+     * ignores the theme's status bar colour, so the navy strip behind the white clock and battery
+     * is drawn here, over the padding (older phones have no padding there and colour it themselves).
+     */
     fun keepClearOfBars(a: Activity) {
         val root = a.findViewById<View>(android.R.id.content)
+        androidx.core.view.WindowCompat.getInsetsController(a.window, root).isAppearanceLightStatusBars = false
+        val strip = android.graphics.Paint().apply { color = NAVY }
+        root.background = object : android.graphics.drawable.Drawable() {
+            override fun draw(canvas: android.graphics.Canvas) {
+                canvas.drawRect(0f, 0f, bounds.width().toFloat(), root.paddingTop.toFloat(), strip)
+            }
+            override fun setAlpha(alpha: Int) {}
+            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {}
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        }
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
             val t = androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout()
             val bars = ins.getInsets(t)
             val ime = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime())
             v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            v.invalidate()
             androidx.core.view.WindowInsetsCompat.CONSUMED
         }
     }
@@ -163,6 +179,13 @@ object Ui {
             val side = minOf(((bottom - t) * fraction).toInt(), r - l)
             if (layer.getLayerWidth(0) != side) { layer.setLayerSize(0, side, side); b.invalidate() }
         }
+    }
+
+    /** Lets the words of [b] shrink until they fit in at most two lines, for phones set to large text. */
+    fun shrinkToFit(b: Button) {
+        b.maxLines = 2
+        b.includeFontPadding = false
+        b.setAutoSizeTextTypeUniformWithConfiguration(8, 14, 1, TypedValue.COMPLEX_UNIT_SP)
     }
 
     /** Which look a dialog's bottom button gets, from its label. */

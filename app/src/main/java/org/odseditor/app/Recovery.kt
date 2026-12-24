@@ -21,10 +21,12 @@ class Recovery(ctx: Context) {
     private val dir = File(ctx.filesDir, "recovery").apply { mkdirs() }
     private val data = File(dir, "document.bin")
     private val meta = File(dir, "info.properties")
+    /** The .dbf the changes belong to, as it was opened: saving needs it, and the app may not be let read the file again. */
+    private val table = File(dir, "table.dbf")
 
     /** Writes [bytes] and the facts about them; a half-written copy never replaces a whole one. */
     @Synchronized
-    fun write(bytes: ByteArray, uri: Uri?, name: String, kind: String, sheet: Int, format: DocFormat, encoding: TextEncoding?) {
+    fun write(bytes: ByteArray, uri: Uri?, name: String, kind: String, sheet: Int, format: DocFormat, encoding: TextEncoding?, original: ByteArray? = null) {
         val tmp = File(dir, "document.tmp")
         tmp.writeBytes(bytes)
         val props = Properties().apply {
@@ -38,12 +40,17 @@ class Recovery(ctx: Context) {
                 setProperty("charset", encoding.charset)
                 setProperty("bom", encoding.bom.toString())
                 setProperty("newline", if (encoding.newline == "\r\n") "crlf" else "lf")
+                setProperty("lastline", encoding.finalNewline.toString())
             }
         }
         val tmpMeta = File(dir, "info.tmp")
         tmpMeta.outputStream().use { props.store(it, "ods_editor recovery") }
+        val tmpTable = File(dir, "table.tmp")
+        if (original != null) tmpTable.writeBytes(original)
         meta.delete()                // no info = no copy, while the two are swapped
         if (!tmp.renameTo(data)) { data.delete(); tmp.renameTo(data) }
+        table.delete()
+        if (original != null) tmpTable.renameTo(table)
         tmpMeta.renameTo(meta)
     }
 
@@ -57,7 +64,7 @@ class Recovery(ctx: Context) {
                 p.getProperty("time")?.toLongOrNull() ?: data.lastModified(),
                 p.getProperty("sheet")?.toIntOrNull() ?: 0,
                 p.getProperty("format")?.let { f -> DocFormat.entries.firstOrNull { it.name == f } },
-                p.getProperty("charset")?.let { TextEncoding(it, p.getProperty("bom") == "true", if (p.getProperty("newline") == "crlf") "\r\n" else "\n") })
+                p.getProperty("charset")?.let { TextEncoding(it, p.getProperty("bom") == "true", if (p.getProperty("newline") == "crlf") "\r\n" else "\n", p.getProperty("lastline") != "false") })
         }.getOrNull()
     }
 
@@ -65,7 +72,10 @@ class Recovery(ctx: Context) {
     fun bytes(): ByteArray = data.readBytes()
 
     @Synchronized
+    fun table(): ByteArray? = table.takeIf { it.exists() }?.readBytes()
+
+    @Synchronized
     fun clear() {
-        meta.delete(); data.delete()
+        meta.delete(); data.delete(); table.delete()
     }
 }

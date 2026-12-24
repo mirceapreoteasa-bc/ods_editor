@@ -47,6 +47,18 @@ Two modules:
   place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
   need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
+## Done (2026-12-23): saving .dbf and .rst
+- `.dbf`: `Dbf.Table` keeps the opened bytes (`Opened.dbf`, `Session.dbf`, also in the recovery folder);
+  `write` puts only the changed cells into a copy. Never adds, removes or moves records (record N = shape N)
+  or fields; `problem` refuses what a field cannot hold, at typing (`MainActivity.setTyped`) and at Save.
+  At most 100 000 cells: every Undo step keeps the whole sheet (200 000 ran out of 256 MB).
+- `.rst`: the formatted view drops comments and link names, so editing swaps in the source text
+  (`Formats.rstSource`, `Session.source`); shown formatted again after saving and Stop Editing.
+- Stay as they are: `.dat` read only (the user asked for that: BAF_cap data), `.pdf` viewer only.
+- Checked: 1 210 real tables and 62 .rst files save byte for byte the same unchanged; 1 128 edited tables
+  compared with GDAL, only the edited cells differ. Tests `realTables` / `realRstFiles` in `SaveInPlaceTest`
+  (`DBF_LIST`, `DBF_OUT`, `TEXT_LIST`). Tried on the Armor 30 Pro and BV5200 Pro, with recovery.
+
 ## Done (2026-12-19/20): Markdown, RST, DBF, PDF viewer (commit 1fc5814 + 2026-12-20 fixes)
 
 - `convert/Markdown.kt`: read + write. Code blocks = mono font + grey highlight (`CODE_BG`), inline
@@ -55,7 +67,7 @@ Two modules:
   writes back the source of each piece whose rendering is unchanged (and the blank lines between
   unchanged neighbours). `Opened.original` / `Session.original` carry it. All 150 .md files under
   ~/projects round-trip byte for byte (`MD_SAMPLES=dir`, test `realMarkdownFilesRoundTrip`).
-- `convert/Rst.kt`: read only. `convert/Dbf.kt`: read only (dBase III–7, FoxPro), one sheet,
+- `convert/Rst.kt`: for showing (editing: see 2026-12-23). `convert/Dbf.kt`: dBase III–7, FoxPro, one sheet,
   max 400 000 cells, `Opened.note` tells what was left out. Checked against `ogrinfo` on QGIS .dbf
   files. `FORMAT_SAMPLES=dir` test `sampleFiles` prints what real files give.
 - App: `PdfActivity.kt` (PdfRenderer, pinch / double-tap zoom, sharp redraw when zoomed, Go to page);
@@ -153,8 +165,11 @@ before a release-signed APK installs (different key).
 - The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
 
 ## Latest Build
+- `release/ods_editor-0.3.0.apk`: 2026-12-23, versionCode 4, release-signed. Saves .dbf and .rst; navy strip behind the
+  status bar on Android 15 (`Ui.keepClearOfBars`); PDF viewer button words shrink to fit (`Ui.shrinkToFit`).
+  On the Armor 30 Pro and BV5200 Pro. The Active 8 Pro still has the debug build. (0.2.1 was never published.)
 - `release/ods_editor-0.2.0.apk`: 2026-12-23, versionCode 2, release-signed with the 0.1.0 key, same code as the
-  14:05 debug build. For the GitHub release v0.2.0 (notes in `release/RELEASE_NOTES_0.2.0.md`). Not yet installed on a phone.
+  14:05 debug build. For the GitHub release v0.2.0 (notes in `release/RELEASE_NOTES_0.2.0.md`). Published there 2026-12-23.
 - `release/ods_editor-debug.apk`: 2026-12-20 14:05 (new debug key): new app icon, STOP letters, "edit" + grid
   picture, stop sign, new Paste picture, word left / picture right (one line, shrinks to fit).
   Installed on all three phones.
