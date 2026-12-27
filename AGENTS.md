@@ -173,7 +173,9 @@ before a release-signed APK installs (different key).
 - The release key `~/keys/ods_editor-release.jks` is back on this PC (2026-12-23; its certificate matches
   the 0.1.0 release). The two installer folders (`~/Desktop/App_installers`,
   `~/SOFTWARE/VRI_SOFTWARE/App_installers`) are still missing.
-- The git remote is HTTPS; push with `git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`.
+- The git remote is HTTPS. 2026-12-26 on the Ryzen 9: there is no SSH key (`~/.ssh` has none), so the
+  SSH push (`git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`) is refused there; plain
+  `git push origin main` works (HTTPS with the `gh` login). Use the SSH push only on a PC that has a key.
 
 ## Latest Build
 - `release/ods_editor-0.3.0.apk`: 2026-12-23, versionCode 4, release-signed. Saves .dbf and .rst; navy strip behind the
