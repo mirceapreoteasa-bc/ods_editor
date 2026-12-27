@@ -47,6 +47,17 @@ Two modules:
   place when it can (`update()`), else builds it in steps between frames (`Build`). Horizontal rows
   need `isBaselineAligned = false`: otherwise every frame lays out all paragraph text twice.
 
+## Fork: pdf_editor (2026-12-26)
+- Desktop PDF editor for Ubuntu (Kotlin + Swing) in `~/projects/PDF_EDITOR`, GitHub
+  `mirceapreoteasa-bc/pdf_editor` (public, releases v0.1.0 and v0.1.1 with a `.deb`). Text in a dragged
+  rectangle, drawing, pictures, pages, joining PDFs, printing; documents to and from PDF through
+  LibreOffice, poppler-utils and this project's format code.
+- Its `ods-core` is a copy of this one from commit 5c9b8ec (package `org.odseditor.core` kept). Only
+  change there: test paths (`MoreFormatsTest` reads that project's Markdown files, and
+  `docs/test-files/` was copied). A fix to the format code (`convert/`, `OdsDocument`, `OdtDocument`, ...)
+  should go into both projects; nothing syncs them.
+- Same house rules and button colours. Its own notes: `~/projects/PDF_EDITOR/AGENTS.md`.
+
 ## Done (2026-12-23): saving .dbf and .rst
 - `.dbf`: `Dbf.Table` keeps the opened bytes (`Opened.dbf`, `Session.dbf`, also in the recovery folder);
   `write` puts only the changed cells into a copy. Never adds, removes or moves records (record N = shape N)
