@@ -76,9 +76,12 @@ Two modules:
 - APK: debug 9.1 MB, release 7.6 MB (was 2.9 MB).
 - Checked: `pdf-core` 7 tests, `pdf-box-test` 6 tests (rotations 0/90/180/270 and crop box with `pdftotext -bbox`,
   fonts with `pdffonts`, forms); `REAL_PDFS=list REAL_OUT=dir` fills and saves real PDFs (128 from this PC: all
-  saved or refused cleanly). `FORM_OUT=file.pdf` writes a small test form with a turned page 2.
+  saved or refused cleanly). `FORM_OUT=file.pdf` writes a small test form with a turned page 2, and (test
+  `writeTestFiles`) `file-big.pdf` (400 pages) and `file-locked.pdf` (owner password, no changes allowed).
 - Tried on the Armor 30 Pro 2026-12-26 (release-signed, over 0.3.0, settings kept): all of the above incl. Save
-  into the file in Downloads and recovery after a force-stop. Pinch while editing not tried by hand.
+  into the file in Downloads and recovery after a force-stop. Second round: Save As (new file, original kept),
+  move / resize a text box, 400-page PDF (ready to edit and saved in under 5 s each, 24 MB Java heap), locked
+  PDF (warning shown, saved copy unlocked). The user tried pinch zoom and two-finger moving while editing: they work.
 
 ## Done (2026-12-26): .csv / .tsv
 - `convert/Csv.kt`: `Csv.Table(bytes)` keeps the opened file split into records (each field as written,
@@ -201,7 +204,7 @@ before a release-signed APK installs (different key).
 
 ## This PC (2026-12-20)
 - The Android SDK was reinstalled in `~/Android/Sdk` (cmdline-tools, platform 35, build-tools
-  35.0.1, platform-tools, emulator, system image android-35 google_apis x86_64) and the AVD
+  34.0.0, platform-tools, emulator, system image android-35 google_apis x86_64) and the AVD
   `gcap_test` made again (pixel_5, 420 dpi). KVM is not loaded (`kvm_intel` / `kvm_amd` missing),
   so the emulator is very slow: test on the phones.
 - `./gradlew` has lost its executable bit (working tree): use `bash gradlew`.
@@ -218,6 +221,8 @@ before a release-signed APK installs (different key).
   `git push origin main` works (HTTPS with the `gh` login). Use the SSH push only on a PC that has a key.
 
 ## Latest Build
+- `release/ods_editor-0.4.0.apk`: 2026-12-26, versionCode 5, release-signed (same key as 0.3.0, 7.6 MB). Edits PDFs
+  (forms, text boxes, pen, marker) and .csv / .tsv. Notes in `release/RELEASE_NOTES_0.4.0.md`. Not yet published.
 - `release/ods_editor-0.3.0.apk`: 2026-12-23, versionCode 4, release-signed. Saves .dbf and .rst; navy strip behind the
   status bar on Android 15 (`Ui.keepClearOfBars`); PDF viewer button words shrink to fit (`Ui.shrinkToFit`).
   Published 2026-12-23. On the Armor 30 Pro, BV5200 Pro, Active 8 Pro

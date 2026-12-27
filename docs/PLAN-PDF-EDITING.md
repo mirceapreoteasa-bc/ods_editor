@@ -3,7 +3,8 @@
 Status: **built** (2026-12-26). The user approved it with all three fonts. Built as planned, with these
 differences: the PDFBox code is in `pdf-box/` (compiled into the app) and tested on the PC against desktop
 PDFBox 2.0.29 by `pdf-box-test/`; the highlighter button is called **Marker**. Tried on the Armor 30 Pro
-(forms, text boxes, pen, marker, Undo / Redo, Save, recovery). Pinch zoom while editing not yet tried by hand.
+(forms, text boxes, pen, marker, Undo / Redo, Save, Save As, move / resize, recovery, a 400-page PDF and a locked
+one). The user tried pinch zoom and two-finger moving while editing.
 
 Today a `.pdf` opens in `PdfActivity` (Android's own PdfRenderer): view only, nothing is written.
 Goal: (a) fill in the form fields a PDF already has, (b) add text boxes like the desktop

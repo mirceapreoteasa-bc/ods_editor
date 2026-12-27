@@ -253,4 +253,27 @@ class PdfBoxTest {
         // a second page, turned, for text boxes
         PDDocument.load(f).use { d -> val p = PDPage(PDRectangle.LETTER); p.rotation = 90; d.addPage(p); d.save(File(dest)) }
     }
+
+    /** FORM_OUT=file.pdf also writes file-big.pdf (400 pages of text) and file-locked.pdf (no changes allowed). */
+    @Test
+    fun writeTestFiles() {
+        val dest = System.getenv("FORM_OUT")?.takeIf { it.isNotBlank() } ?: return
+        val base = dest.removeSuffix(".pdf")
+        fun textPage(d: PDDocument, n: Int) {
+            val p = PDPage(PDRectangle.A4); d.addPage(p)
+            PDPageContentStream(d, p).use { cs ->
+                cs.beginText(); cs.setFont(PDType1Font.HELVETICA_BOLD, 18f); cs.newLineAtOffset(60f, 780f)
+                cs.showText("Page $n"); cs.setFont(PDType1Font.HELVETICA, 11f); cs.setLeading(15f)
+                for (i in 1..45) { cs.newLine(); cs.showText("Line $i of page $n: the quick brown fox jumps over the lazy dog.") }
+                cs.endText()
+            }
+        }
+        PDDocument().use { d -> for (n in 1..400) textPage(d, n); d.save(File("$base-big.pdf")) }
+        PDDocument().use { d ->
+            for (n in 1..2) textPage(d, n)
+            val perm = AccessPermission().apply { setCanModify(false); setCanModifyAnnotations(false); setCanFillInForm(false) }
+            d.protect(StandardProtectionPolicy("owner-secret", "", perm).apply { encryptionKeyLength = 128 })
+            d.save(File("$base-locked.pdf"))
+        }
+    }
 }
