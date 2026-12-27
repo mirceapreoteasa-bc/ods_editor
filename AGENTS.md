@@ -222,7 +222,7 @@ before a release-signed APK installs (different key).
 
 ## Latest Build
 - `release/ods_editor-0.4.0.apk`: 2026-12-26, versionCode 5, release-signed (same key as 0.3.0, 7.6 MB). Edits PDFs
-  (forms, text boxes, pen, marker) and .csv / .tsv. Notes in `release/RELEASE_NOTES_0.4.0.md`. Not yet published.
+  (forms, text boxes, pen, marker) and .csv / .tsv. Notes in `release/RELEASE_NOTES_0.4.0.md`. Published as GitHub release v0.4.0 on 2026-12-26. Installed on the Armor 30 Pro.
 - `release/ods_editor-0.3.0.apk`: 2026-12-23, versionCode 4, release-signed. Saves .dbf and .rst; navy strip behind the
   status bar on Android 15 (`Ui.keepClearOfBars`); PDF viewer button words shrink to fit (`Ui.shrinkToFit`).
   Published 2026-12-23. On the Armor 30 Pro, BV5200 Pro, Active 8 Pro
