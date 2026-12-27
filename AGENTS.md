@@ -207,7 +207,7 @@ before a release-signed APK installs (different key).
   34.0.0, platform-tools, emulator, system image android-35 google_apis x86_64) and the AVD
   `gcap_test` made again (pixel_5, 420 dpi). KVM is not loaded (`kvm_intel` / `kvm_amd` missing),
   so the emulator is very slow: test on the phones.
-- `./gradlew` has lost its executable bit (working tree): use `bash gradlew`.
+- `./gradlew` lost its executable bit in the working tree once (also the two sketches); put back 2026-12-26. If it happens again: `chmod 755 gradlew` (`git status` shows a mode change), or run `bash gradlew`.
 - New debug signing key (`~/.android/debug.keystore`, made 2026-12-20): phones with an older
   debug build must uninstall it once. Done on the Armor 30 Pro (settings restored with run-as)
   and on the BV5200 Pro and Active 8 Pro (they had no settings to keep).
