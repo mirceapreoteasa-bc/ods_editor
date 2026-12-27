@@ -46,6 +46,11 @@
                 <data android:mimeType="text/markdown" />
                 <data android:mimeType="text/x-markdown" />
                 <data android:mimeType="text/x-rst" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="text/x-csv" />
+                <data android:mimeType="application/csv" />
+                <data android:mimeType="text/tab-separated-values" />
                 <data android:mimeType="application/x-dbf" />
                 <data android:mimeType="application/dbf" />
                 <data android:mimeType="application/dbase" />

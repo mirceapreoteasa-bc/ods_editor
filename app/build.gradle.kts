@@ -48,10 +48,16 @@ android {
     }
 
     kotlinOptions { jvmTarget = "17" }
+
+    // the PDF writing code: shared with the PC tests in pdf-box-test (which swap the package names)
+    sourceSets["main"].java.srcDir("../pdf-box/src/main/kotlin")
 }
 
 dependencies {
     implementation(project(":ods-core"))
+    implementation(project(":pdf-core"))
+    // writes PDFs (forms, text boxes); BouncyCastle is only for PDFs locked with a certificate: left out (11 MB)
+    implementation(libs.pdfbox.android) { exclude(group = "org.bouncycastle") }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     testImplementation(libs.junit)

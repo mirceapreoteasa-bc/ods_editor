@@ -59,15 +59,13 @@ Files the app opens:
 | Kind | Files |
 |---|---|
 | Spreadsheets | `.ods`, `.xlsx`, `.xls` |
+| Text tables | `.csv`, `.tsv` (values separated by commas, semicolons or tabs), see [CSV and TSV files](#csv-and-tsv-files) |
 | Tables | `.dbf` (dBase, also the table of a Shapefile): values can be changed, see [dBase tables](#dbase-tables-dbf) |
 | Text documents | `.odt`, `.docx`, `.doc`, `.txt`, `.md` (Markdown), `.rst` (reStructuredText) |
 | Read only | `.dat` (text data files): shown, never changed; use **Save As** to make a copy you can edit |
-| PDF | `.pdf` opens in a separate viewer (see below) |
+| PDF | `.pdf` opens in its own page; forms can be filled in and text and drawings added, see [PDF files](#pdf-files) |
 
-**PDF files** open in their own page: scroll with one finger, pinch or double-tap to zoom
-in. **Go to page** jumps to a page, **Fit width** zooms back out, **Close** goes back to the
-document you had open (it stays open), **Open…** picks another file. PDFs are only shown,
-never changed.
+**PDF files** open in their own page, see [PDF files](#pdf-files).
 
 A file always opens **VIEW ONLY**, so nothing changes by an accidental tap. Press
 **Start Editing** to make changes, and **Stop Editing** when done: if there are unsaved
@@ -239,6 +237,39 @@ place it occurs (Undo takes it back).
 - **Copy** with words selected in the edit box copies those words; otherwise the paragraph(s).
 - **Paste** puts copied text in at the cursor. New lines in it become new paragraphs.
 
+## PDF files
+
+A PDF opens in its own page: scroll with one finger, pinch or double-tap to zoom in.
+**Go to page** jumps to a page, **Fit width** zooms back out, **Close** goes back to the
+document you had open (it stays open), **Open…** picks another file.
+
+Press **Start Editing** to change it. The words already in the PDF cannot be changed; what you
+can do is put things on top of the pages:
+
+- **Fill Form**: if the PDF is a form (fields to fill in), this lists every field in page order.
+  Type into the boxes; tick boxes and choices are buttons. **Show** scrolls to the field on the
+  page. You can also tap a field on the page (fields are tinted blue) to fill in just that one.
+- **Text**: drag a box on the page with one finger (a tap makes a box of the usual size), then
+  type in the box at the bottom of the screen. The buttons above it change the font (Sans,
+  Serif, Mono), the size, **B**old, **I**talic, the colour, the alignment (Left / Center /
+  Right), and what happens to text that does not fit: **Wrap** onto more lines or **Shrink**
+  the letters. **White back** puts the text on white, to cover what is under it.
+  **Done** closes the box, **Delete** removes it.
+- **Pen** and **Marker**: draw with one finger (the marker is see-through, for marking text).
+  Hold the button to choose its colour.
+- With no tool on, tap a text box or a drawing to choose it: drag it to move it, drag a corner
+  dot to make a text box bigger or smaller. Two fingers always zoom and move the page, and never draw.
+- **Undo** takes back the last change; hold it to redo.
+
+**Save** writes everything into the PDF. After that the text boxes and drawings are part of
+the page and cannot be moved any more, so the first Save asks whether to save over the file or
+**Save As a copy**. If the PDF is locked against changes, the saved copy has no lock; if it is
+signed, saving makes the signature invalid (the app says so when you start editing). Forms of
+the XFA kind cannot be filled in here.
+
+Unsaved PDF changes are kept like those of other documents: if the phone closes the app, they
+are offered back the next time it starts.
+
 ## Undo and Redo
 
 - **Undo** takes back the last change (typing, paste, formatting, insert, delete, ...).
@@ -248,7 +279,7 @@ place it occurs (Undo takes it back).
 ## Saving
 
 - **Save** writes the changes back to the same file, in the same format.
-- **Save As** first asks **which kind of file** (`.ods` / `.xlsx` / `.xls` for spreadsheets,
+- **Save As** first asks **which kind of file** (`.ods` / `.xlsx` / `.xls` / `.csv` / `.tsv` for spreadsheets,
   `.odt` / `.docx` / `.doc` / `.txt` / `.md` for text), then **where** and **under which name**.
 - A **new** document has no file yet: Save opens Save As.
 
@@ -257,6 +288,23 @@ the first time you save in one of them, a note says what is not kept (for exampl
 `.xlsx`, or pictures in `.doc`), with **Save** or **Cancel**. `.txt`, `.md` and `.rst` files keep their
 character set and line endings. In a `.md` file, the parts you did not change are saved
 exactly as they were.
+
+### CSV and TSV files
+
+A `.csv` or `.tsv` file opens as one sheet. The app finds by itself whether the values are
+separated by commas, semicolons or tabs, which character set the file uses and how its lines end,
+and Save writes the file back the same way.
+
+- Numbers, dates (`2026-12-31`), times, percentages and TRUE / FALSE become values you can
+  calculate with. Codes with a leading zero (`007`, `0123`) and very long numbers (more than 15
+  digits) stay text, so nothing is lost. In a file separated by semicolons, `3,5` is a number.
+- **Save writes new text only for the cells you changed**; every other cell keeps its text, quotes
+  and spacing exactly as they were.
+- A CSV file has no formulas, fonts or colours: formulas are saved as their **values**, and fonts,
+  colours and widths are not kept. To keep them, use **Save As** and pick `.ods` or `.xlsx`.
+- It holds **one sheet**: **Save As** `.csv` from a workbook saves the sheet on screen.
+- To type a code with a leading zero, start it with `'` (for example `'007`).
+- Very large files: only the first 100 000 cells are shown; Save keeps the rest of the file as it was.
 
 ### dBase tables (.dbf)
 

@@ -34,6 +34,7 @@ import org.odseditor.core.StyleChange
 import org.odseditor.core.formula.FormulaException
 import org.odseditor.core.formula.FunctionList
 import org.odseditor.core.formula.Syntax
+import org.odseditor.core.convert.Csv
 import org.odseditor.core.convert.Dbf
 import org.odseditor.core.convert.DocFormat
 import org.odseditor.core.convert.Formats
@@ -59,6 +60,8 @@ object Session {
     var original: String? = null
     /** .dbf: the table as opened or last saved, into which Save writes the changed cells. */
     var dbf: Dbf.Table? = null
+    /** .csv / .tsv: the file as opened or last saved; Save writes new text only for the cells that changed. */
+    var csv: Csv.Table? = null
     /** .rst: true while [text] is its source text (to edit), false while it is shown formatted. */
     var source = false
     /** Formats whose "what is lost" note was already shown for this document. */
@@ -112,12 +115,13 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
             Session.uri = null
             Session.name = "New spreadsheet.ods"
-            Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
+            Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.csv = null; Session.source = false; Session.noted.clear()
         }
         showDocument(keepSelection = savedInstanceState != null)
         // the app was closed with unsaved changes: offer them back before anything else
         val kept = if (freshStart) recovery.info() else null
-        if (kept != null) offerRecovery(kept) { handleViewIntent(intent) } else handleViewIntent(intent)
+        val then = { offerPdfRecovery(freshStart) { handleViewIntent(intent) } }
+        if (kept != null) offerRecovery(kept, then) else then()
     }
 
     // ------------------------------------------------------------------ recovery copy
@@ -148,7 +152,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val bytes = runCatching { Session.text?.save(markSaved = false) ?: Session.doc!!.save(markSaved = false) }.getOrNull() ?: return
         keptDoc = d; keptVersion = version
         val uri = Session.uri; val name = Session.name; val kind = if (textMode) "odt" else "ods"; val sheet = Session.sheet
-        val format = Session.format; val enc = Session.encoding; val table = Session.dbf?.bytes
+        val format = Session.format; val enc = Session.encoding; val table = Session.dbf?.bytes ?: Session.csv?.bytes
         io.execute { runCatching { recovery.write(bytes, uri, name, kind, sheet, format, enc, table) } }
     }
 
@@ -177,10 +181,12 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     else { Session.doc = d as OdsDocument; Session.text = null; d.markModified() }
                     Session.uri = info.uri; Session.name = info.name; Session.sheet = info.sheet
                     Session.format = info.format?.takeIf { it.sheet == (d is OdsDocument) } ?: if (d is OdtDocument) DocFormat.ODT else DocFormat.ODS
-                    Session.encoding = info.encoding; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
+                    Session.encoding = info.encoding; Session.original = null; Session.dbf = null; Session.csv = null; Session.source = false; Session.noted.clear()
                     Session.source = Session.format == DocFormat.RST   // only its source text is ever changed
                     Session.editing = Session.format.writable
                     if (Session.format == DocFormat.DBF) Session.dbf = runCatching { recovery.table()?.let { Dbf.Table(it) } }.getOrNull()
+                    if (Session.format == DocFormat.CSV || Session.format == DocFormat.TSV)
+                        Session.csv = runCatching { recovery.table()?.let { Csv.Table(it, Session.format == DocFormat.TSV) } }.getOrNull()
                     showDocument()
                     toast("Recovered. Save it to keep the changes in the file.")
                 }.onFailure { e -> Ui.message(this, "Could not recover", e.message ?: e.toString()) }
@@ -191,6 +197,28 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     .setMessage("The unsaved changes to ${info.name} will be gone.")
                     .setPositiveButton("Discard") { _, _ -> offeringRecovery = false; dropRecoveryCopy(); then() }
                     .setNegativeButton("Back") { _, _ -> offerRecovery(info, then) }
+                    .setCancelable(false).show()
+            }.show()
+    }
+
+    /** A PDF was being edited when the app was closed: offer its changes back. */
+    private fun offerPdfRecovery(freshStart: Boolean, then: () -> Unit) {
+        val rec = PdfRecovery(this)
+        val info = if (freshStart) rec.info() else null
+        if (info == null) { then(); return }
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.ROOT).format(java.util.Date(info.time))
+        Ui.Builder(this).setTitle("Unsaved PDF changes found")
+            .setMessage("ods_editor was closed while ${info.name} had changes that were not saved (text boxes, drawings or form values).\n\nKept from $time.")
+            .setCancelable(false)
+            .setPositiveButton("Recover") { _, _ ->
+                startActivityForResult(Intent(this, PdfActivity::class.java).setData(info.uri ?: Uri.fromFile(rec.source))
+                    .putExtra(PdfActivity.EXTRA_NAME, info.name).putExtra(PdfActivity.EXTRA_RECOVER, true), REQ_PDF)
+            }
+            .setNegativeButton("Discard") { _, _ ->
+                Ui.Builder(this).setTitle("Discard the changes?")
+                    .setMessage("The unsaved changes to ${info.name} will be gone.")
+                    .setPositiveButton("Discard") { _, _ -> rec.clear(); then() }
+                    .setNegativeButton("Back") { _, _ -> offerPdfRecovery(freshStart, then) }
                     .setCancelable(false).show()
             }.show()
     }
@@ -386,7 +414,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
             b.setOnLongClickListener { if (!busy) sheetMenu(i); true }
             tabs.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h).apply { setMargins(m, m, m, m) })
         }
-        if (Session.editing && Session.format != DocFormat.DBF) {
+        // a .dbf keeps its shape; a .csv / .tsv holds one sheet
+        if (Session.editing && Session.format != DocFormat.DBF && Session.format != DocFormat.CSV && Session.format != DocFormat.TSV) {
             val add = Ui.button(this, "+ Sheet", Ui.Kind.YELLOW_RED) { addSheet() }
             add.textSize = 13f
             add.setPadding(Ui.dp(this, 12f).toInt(), 0, Ui.dp(this, 12f).toInt(), 0)
@@ -865,7 +894,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = null
         Session.uri = null
         Session.name = "New document.odt"
-        Session.format = DocFormat.ODT; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
+        Session.format = DocFormat.ODT; Session.encoding = null; Session.original = null; Session.dbf = null; Session.csv = null; Session.source = false; Session.noted.clear()
         Session.editing = true
         dropRecoveryCopy()
         showDocument()
@@ -878,7 +907,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         Session.doc = OdsDocument.newSpreadsheet(prefs.newDocDefaults())
         Session.uri = null
         Session.name = "New spreadsheet.ods"
-        Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.source = false; Session.noted.clear()
+        Session.format = DocFormat.ODS; Session.encoding = null; Session.original = null; Session.dbf = null; Session.csv = null; Session.source = false; Session.noted.clear()
         Session.sheet = 0
         Session.editing = true
         dropRecoveryCopy()
@@ -996,7 +1025,7 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                     val name = shownName ?: "${if (o.text != null) "Document" else "Spreadsheet"}.${o.format.ext}"
                     if (o.text != null) { Session.text = o.text; Session.doc = null } else { Session.doc = o.sheet; Session.text = null }
                     Session.uri = uri; Session.name = name; Session.sheet = 0
-                    Session.format = o.format; Session.encoding = o.encoding; Session.original = o.original; Session.dbf = o.dbf; Session.source = false; Session.noted.clear()
+                    Session.format = o.format; Session.encoding = o.encoding; Session.original = o.original; Session.dbf = o.dbf; Session.csv = o.csv; Session.source = false; Session.noted.clear()
                     Session.editing = false
                     sheetView.selectMode = false
                     if (pane.selectMode) pane.toggleSelect()
@@ -1052,7 +1081,8 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
         val txt: OdtDocument?
         val (bytes, encoding) = try {
             txt = if (unwrap) Formats.rstDocument(Formats.sourceText(Session.text!!)) else Session.text
-            Formats.save(sheetDoc, txt, format, oldEncoding, original = original, dbf = Session.dbf, source = Session.source)
+            Formats.save(sheetDoc, txt, format, oldEncoding, original = original, dbf = Session.dbf, source = Session.source,
+                csv = Session.csv.takeIf { oldFormat == format }, sheetIndex = Session.sheet)
         } catch (e: Exception) {
             busy = false; updateStatus()
             Ui.message(this, "Could not save", e.message ?: e.toString()); return
@@ -1068,10 +1098,12 @@ class MainActivity : AppCompatActivity(), SheetView.Listener, TextPane.Host {
                 busy = false
                 r.onSuccess {
                     Session.uri = uri; Session.name = name; Session.format = format
-                    val asText = format == DocFormat.TXT || format == DocFormat.MD || format == DocFormat.RST
+                    val csv = format == DocFormat.CSV || format == DocFormat.TSV
+                    val asText = format == DocFormat.TXT || format == DocFormat.MD || format == DocFormat.RST || csv
                     if (asText) Session.encoding = encoding
                     if (format != oldFormat) Session.original = null
                     Session.dbf = if (format == DocFormat.DBF) Dbf.Table(bytes) else null
+                    Session.csv = if (csv) runCatching { Csv.Table(bytes, format == DocFormat.TSV) }.getOrNull() else null
                     if (format != DocFormat.RST) Session.source = false
                     if (unwrap) { Session.text = txt; showDocument() }
                     prefs.addRecent(uri, name)

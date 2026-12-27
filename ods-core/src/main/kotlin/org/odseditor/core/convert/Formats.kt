@@ -10,6 +10,9 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
     ODS("ods", OdfPackage.MIME_ODS, true, true, "OpenDocument spreadsheet (.ods)"),
     XLSX("xlsx", Xlsx.MIME, true, true, "Excel workbook (.xlsx)"),
     XLS("xls", Xls.MIME, true, true, "Excel 97–2003 workbook (.xls)"),
+    /** One sheet as text: values only. Saving keeps the separator, character set and line endings it was opened with. */
+    CSV("csv", Csv.MIME, true, true, "Comma-separated values (.csv)"),
+    TSV("tsv", Csv.MIME_TSV, true, true, "Tab-separated values (.tsv)"),
     ODT("odt", OdfPackage.MIME_ODT, false, true, "OpenDocument text (.odt)"),
     DOCX("docx", Docx.MIME, false, true, "Word document (.docx)"),
     DOC("doc", Doc.MIME, false, true, "Word 97–2003 document (.doc)"),
@@ -33,6 +36,7 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
                 "text" -> TXT
                 "markdown", "mdown", "mkd", "mkdn" -> MD
                 "rest" -> RST
+                "tab" -> TSV
                 else -> null
             }
         }
@@ -49,7 +53,7 @@ enum class DocFormat(val ext: String, val mime: String, val sheet: Boolean, val 
             OdfPackage.MIME_ODS, OdfPackage.MIME_ODT, "application/vnd.oasis.opendocument.text-template",
             Xlsx.MIME, Xls.MIME, Docx.MIME, Doc.MIME, "text/plain", "application/octet-stream", "application/zip",
             "application/x-zip-compressed", "application/vnd.ms-office", "application/x-msexcel", "application/x-msword",
-            Markdown.MIME, "text/x-markdown", "text/x-rst", Dbf.MIME, "application/dbf", "application/dbase", "application/x-dbase",
+            Markdown.MIME, "text/x-markdown", "text/x-rst", Csv.MIME, "text/comma-separated-values", "text/x-csv", "application/csv", Csv.MIME_TSV, Dbf.MIME, "application/dbf", "application/dbase", "application/x-dbase",
             "application/pdf",
         )
     }
@@ -68,6 +72,8 @@ class Opened(
     val note: String? = null,
     /** For .dbf: the table as read, into which the changed cells are written. */
     val dbf: Dbf.Table? = null,
+    /** For .csv / .tsv: the file as read, whose unchanged cells keep their text at Save. */
+    val csv: Csv.Table? = null,
 )
 
 object Formats {
@@ -100,7 +106,7 @@ object Formats {
         if (bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF") throw OdsFormatException("PDF files open in the PDF viewer, not in the editor")
         if (Dbf.looksLikeDbf(bytes, byName == DocFormat.DBF)) return DocFormat.DBF
         if (PlainText.looksLikeText(bytes)) return when (byName) {
-            DocFormat.DAT, DocFormat.MD, DocFormat.RST -> byName
+            DocFormat.DAT, DocFormat.MD, DocFormat.RST, DocFormat.CSV, DocFormat.TSV -> byName
             else -> DocFormat.TXT
         }
         if (byName == DocFormat.DBF) throw OdsFormatException("This .dbf file is damaged or of an unknown kind")
@@ -132,6 +138,10 @@ object Formats {
                 val (wb, note) = Dbf.read(bytes, name)
                 Opened(OdsDocument.load(OdfBuild.ods(wb)), null, f, note = note, dbf = Dbf.Table(bytes))
             }
+            DocFormat.CSV, DocFormat.TSV -> {
+                val (wb, note, table) = Csv.read(bytes, name ?: "Sheet1.${f.ext}")
+                Opened(OdsDocument.load(OdfBuild.ods(wb)), null, f, table.style.encoding, note = note, csv = table)
+            }
         }
     }
 
@@ -152,9 +162,11 @@ object Formats {
      * Text files keep [encoding]; when an edit brought in characters the old character set
      * cannot hold, UTF-8 is used instead (the second value says so). [dbf] is the table a .dbf
      * came from. A .rst is written from its source text ([source]: [text] is that), else as it was.
+     * A .csv / .tsv holds the sheet number [sheetIndex]; [csv] is the file it was opened from (then
+     * only the changed cells get new text), null for a new one.
      */
     fun save(sheet: OdsDocument?, text: OdtDocument?, format: DocFormat, encoding: TextEncoding?, markSaved: Boolean = true, original: String? = null,
-             dbf: Dbf.Table? = null, source: Boolean = false): Pair<ByteArray, TextEncoding?> {
+             dbf: Dbf.Table? = null, source: Boolean = false, csv: Csv.Table? = null, sheetIndex: Int = 0): Pair<ByteArray, TextEncoding?> {
         if (!format.writable) throw OdsFormatException("${format.label}: this kind of file is not written by the app. Use Save As")
         val out: Pair<ByteArray, TextEncoding?> = when (format) {
             DocFormat.ODS -> (sheet ?: wrong(format)).save(markSaved) to null
@@ -164,6 +176,12 @@ object Formats {
             DocFormat.DBF -> {
                 val table = dbf ?: throw OdsFormatException("The .dbf file as it was before could not be read, so the changes cannot be put into it. Use Save As to keep them as .ods")
                 table.write((sheet ?: wrong(format)).sheets[0]) to null
+            }
+            DocFormat.CSV, DocFormat.TSV -> {
+                val doc = sheet ?: wrong(format)
+                val i = sheetIndex.coerceIn(0, doc.sheets.size - 1)
+                if (csv != null && i == 0) csv.write(doc.sheets[0])
+                else Csv.write(doc.sheets[i], Csv.defaultStyle(format == DocFormat.TSV).let { st -> if (encoding != null) st.copy(encoding = encoding) else st })
             }
             DocFormat.DOCX -> Docx.write(Extract.text(text ?: wrong(format))) to null
             DocFormat.DOC -> Doc.write(Extract.text(text ?: wrong(format))) to null
@@ -190,6 +208,7 @@ object Formats {
         DocFormat.ODS, DocFormat.ODT, DocFormat.DAT, DocFormat.RST -> null
         DocFormat.DBF -> "Saved as .dbf: only the values you changed are written; all else in the table stays as it was. Formulas are saved as their value, and fonts, colours and widths are not kept."
         DocFormat.MD -> "Saved as Markdown: headings, bold, italic, strike, code, links, lists and tables are kept. Parts you did not change keep their Markdown text as it was. Fonts, colours, sizes, underline, alignment and pictures are not kept."
+        DocFormat.CSV, DocFormat.TSV -> "Saved as .${format.ext}: only the values of the sheet on screen are kept. Formulas are saved as their values; fonts, colours, number formats, widths and other sheets are not kept. Cells you did not change keep their text as it was."
         DocFormat.XLSX -> "Saved as .xlsx: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Charts, comments, conditional formatting and other Excel extras in the original file are not."
         DocFormat.XLS -> "Saved as .xls: values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Formulas using named ranges are saved as their value. Charts and comments are not kept."
         DocFormat.DOCX -> "Saved as .docx: text, headings, fonts, colours, lists, tables and pictures are kept. Headers, footers, footnotes, comments and tracked changes in the original file are not."

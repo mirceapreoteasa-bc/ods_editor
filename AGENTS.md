@@ -58,6 +58,46 @@ Two modules:
   should go into both projects; nothing syncs them.
 - Same house rules and button colours. Its own notes: `~/projects/PDF_EDITOR/AGENTS.md`.
 
+## Done (2026-12-26): editing PDFs (plan: `docs/PLAN-PDF-EDITING.md`)
+- New modules: `pdf-core` (plain Kotlin, no dependencies: `Overlay` / `TextBox` / `Shape`, `TextLayout` wrap /
+  shrink, `PageSpace` = shown page <-> PDF space for rotation and crop box, `FormField`, `History`, `SnapshotText`
+  for recovery) and the source folder `pdf-box/` (PDFBox code: `PdfDoc`, `PdfForms` read / fill, `Flatten` writes
+  text boxes and drawings into the page content, `TtfFonts`). `pdf-box/` is compiled into the app with
+  PdfBox-Android 2.0.27.0 (`com.tom_roush`, bouncycastle left out); `pdf-box-test/` copies it with the package
+  names changed to `org.apache.pdfbox` and tests it against `/usr/share/java/pdfbox2.jar` (only included when that
+  file exists). Much of it adapted from pdf_editor's `pdf-core` (desktop); nothing syncs them.
+- Fonts: Liberation Sans / Serif / Mono, 12 TTFs in `app/src/main/assets/fonts` (OFL, licence file beside them),
+  embedded as subsets at Save, drawn on screen from the same files (`textScaleX` matches fontbox widths).
+- App: `PdfActivity` Start Editing loads a cache copy into PDFBox (32 MB in memory, rest in a temp folder): Fill
+  Form, Text, Pen, Marker (hold = colour), Undo (hold = Redo), Save (asks once: over / copy), Save As, Stop Editing.
+  `PdfRecovery` keeps the changes + a copy of the PDF (`files/pdf-recovery`), offered by `MainActivity` at start.
+  Locked PDFs: the lock is removed in the saved copy (owner password only; a password to open = refused).
+  Missing form fonts in a field's DA (e.g. `/HeBo`) get Helvetica added (`PdfForms.addMissingFont`).
+- APK: debug 9.1 MB, release 7.6 MB (was 2.9 MB).
+- Checked: `pdf-core` 7 tests, `pdf-box-test` 6 tests (rotations 0/90/180/270 and crop box with `pdftotext -bbox`,
+  fonts with `pdffonts`, forms); `REAL_PDFS=list REAL_OUT=dir` fills and saves real PDFs (128 from this PC: all
+  saved or refused cleanly). `FORM_OUT=file.pdf` writes a small test form with a turned page 2.
+- Tried on the Armor 30 Pro 2026-12-26 (release-signed, over 0.3.0, settings kept): all of the above incl. Save
+  into the file in Downloads and recovery after a force-stop. Pinch while editing not tried by hand.
+
+## Done (2026-12-26): .csv / .tsv
+- `convert/Csv.kt`: `Csv.Table(bytes)` keeps the opened file split into records (each field as written,
+  quotes included, and each line ending), so joining them gives the bytes back; `write` puts new text only
+  into the cells whose value changed (`same`), keeps separator / character set / BOM / line endings
+  (`PlainText.raw`, new: writes text with its line endings untouched). Separator found from the first 50
+  lines (comma / semicolon / tab, a tie goes to tab then semicolon). Values: `OdsSheet.parseInput`, but
+  leading-zero codes and >15 digits stay text; semicolon files with `3,5` and no `3.5` read decimal commas
+  (`Style.decimalComma`, also used when writing changed numbers). At most 100 000 cells read (same as the
+  .dbf edit limit, 400 000 ran out of the 256 MB test heap); the lines after them are written back as they were.
+- `Opened.csv` / `Session.csv` (also in the recovery folder, as the dbf table is); Save writes the sheet on
+  screen (`Formats.save(sheetIndex=)`), no "+ Sheet" for csv/tsv. Formulas saved as values (`lossNote`).
+- Checked: all 1 438 .csv/.tsv files on the Ryzen 9 save byte for byte the same unchanged
+  (`CSV_SAMPLES=dir`, test `CsvTest.realFiles`); edited files read the same in LibreOffice 24.2
+  (`CSV_LO=dir`, test `libreOfficeReadsWhatIsWritten`) except codes like 001, which LibreOffice makes numbers.
+- Tried on the Armor 30 Pro 2026-12-26 (release-signed build over 0.3.0, versionCode 4, settings kept): a semicolon file opened
+  right (001 text, 32,5 a number, quoted "cedar; red"), one cell edited, Save changed only that field. Not installed elsewhere.
+- pdf_editor's copy of ods-core has neither `Csv.kt` nor `PlainText.raw`.
+
 ## Done (2026-12-23): saving .dbf and .rst
 - `.dbf`: `Dbf.Table` keeps the opened bytes (`Opened.dbf`, `Session.dbf`, also in the recovery folder);
   `write` puts only the changed cells into a copy. Never adds, removes or moves records (record N = shape N)

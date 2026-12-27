@@ -109,6 +109,12 @@ object PlainText {
         val body = text.replace("\r\n", "\n").replace('\r', '\n').let { t ->
             if (enc.newline == "\n") t else t.replace("\n", enc.newline)
         } + if (enc.finalNewline) enc.newline else ""
+        return raw(body, enc)
+    }
+
+    /** [text] as it is (line endings untouched) in [enc]'s character set, with its byte-order mark when it had one. */
+    fun raw(text: String, enc: TextEncoding): ByteArray {
+        val body = text
         val cs = runCatching { Charset.forName(enc.charset) }.getOrDefault(Charsets.UTF_8)
         val bytes = body.toByteArray(cs)
         if (!enc.bom) return bytes

@@ -7,8 +7,9 @@ and unsaved changes are kept safe if the phone closes the app.
 It works on OpenDocument files (`.ods`, `.odt`, the LibreOffice formats) and edits them in
 place: only what you change is rewritten, so everything else in the file stays as it was.
 It also opens and saves Excel and Word files (`.xlsx`, `.xls`, `.docx`, `.doc`), plain
-text (`.txt`) and Markdown (`.md`), shows reStructuredText (`.rst`) and dBase tables
-(`.dbf`, also the attribute tables of Shapefiles), and has a PDF viewer.
+text (`.txt`), Markdown (`.md`) and comma- or tab-separated tables (`.csv`, `.tsv`), shows reStructuredText (`.rst`) and dBase tables
+(`.dbf`, also the attribute tables of Shapefiles), and shows PDFs, where it can fill in forms, add
+text boxes and draw with a finger.
 
 <p>
   <img src="docs/screenshot-sheet.png" width="300" alt="A spreadsheet open in ods_editor: toolbar of 15 buttons, sheet tab, cell input box and grid with formula results">
@@ -61,13 +62,14 @@ text (`.txt`) and Markdown (`.md`), shows reStructuredText (`.rst`) and dBase ta
 | `.odt` OpenDocument text | yes | yes | Native: nothing in the file is lost. |
 | `.xlsx` Excel workbook | yes | yes | Values, formulas, fonts, colours, borders, number formats, column widths and merged cells are kept. Charts, comments and conditional formatting are not. |
 | `.xls` Excel 97–2003 | yes | yes | As `.xlsx`; formulas with named ranges are saved as their value. |
+| `.csv` / `.tsv` tables | yes | yes | One sheet. Finds the separator (comma, semicolon or tab), character set and line endings, and keeps them at Save. Numbers and dates become values; codes like `007` stay text. Formulas are saved as their values. Cells you did not change keep their text exactly as it was. |
 | `.docx` Word document | yes | yes | Text, headings, fonts, colours, lists, tables and pictures are kept. Headers, footers, footnotes, comments and tracked changes are not. |
 | `.doc` Word 97–2003 | yes | yes | Text, headings, fonts, colours, tables and lists. Pictures become "[picture]". |
 | `.txt` plain text | yes | yes | Keeps the file's character set and line endings. |
 | `.md` Markdown | yes | yes | Headings, bold, italic, strike, code, links, lists, tables. Parts you did not change keep their Markdown text exactly as it was. |
 | `.rst` reStructuredText | yes | yes | Shown formatted (titles, lists, code, notes, tables, links); Start Editing shows its own text, which is saved exactly. |
 | `.dbf` dBase table | yes | yes | As a spreadsheet (field names in the first row). Also the `.dbf` of a Shapefile. Values can be changed; records and fields are not added, removed or moved. Only the changed cells are written. |
-| `.pdf` | view | no | Opens in a PDF viewer: scroll, pinch or double-tap to zoom, Go to page. |
+| `.pdf` | yes | yes | Opens in a PDF page: scroll, pinch or double-tap to zoom, Go to page. Start Editing fills in form fields, adds text boxes (font, size, bold, italic, colour, alignment) and draws with a pen or marker; Save writes them into the PDF. The pages themselves are not changed. |
 | `.dat` text data files | yes | no | Read only; Save As keeps a copy in another format. |
 
 When you save in a format that loses something, the app says what, once, before saving.
