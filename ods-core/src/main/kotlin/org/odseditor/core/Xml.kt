@@ -39,7 +39,14 @@ internal object Xml {
         runCatching { f.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
         runCatching { f.isExpandEntityReferences = false }
         return try {
-            f.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+            val b = f.newDocumentBuilder()
+            // problems come back as the exception below; the parser's own "[Fatal Error]" lines on the terminal are not wanted
+            b.setErrorHandler(object : org.xml.sax.ErrorHandler {
+                override fun warning(e: org.xml.sax.SAXParseException) {}
+                override fun error(e: org.xml.sax.SAXParseException) { throw e }
+                override fun fatalError(e: org.xml.sax.SAXParseException) { throw e }
+            })
+            b.parse(ByteArrayInputStream(bytes))
         } catch (e: Exception) {
             throw OdsFormatException("Damaged $what (${e.message ?: e.javaClass.simpleName})")
         }
