@@ -220,6 +220,17 @@ before a release-signed APK installs (different key).
   SSH push (`git push git@github.com:mirceapreoteasa-bc/ods_editor.git main`) is refused there; plain
   `git push origin main` works (HTTPS with the `gh` login). Use the SSH push only on a PC that has a key.
 
+## Brought from the Ryzen 7 (2026-12-31)
+- From the memory stick (`BACKUP_RYZEN7_20261227`, one .tar.gz per project; `projects_ryzen9` beside
+  it is the 27 Dec backup of this PC). Only newer work was taken, nothing here overwritten.
+- This project: same code (bfbf070) on both PCs; only `release/RELEASE_NOTES_0.2.0.md` and `0.3.0.md`
+  came over (`release/` is not in git).
+- Other projects in `~/projects`: ForestNavigator +18 commits (branch `test-cli-workflows`, no GitHub
+  remote) and its 24 Dec APKs (13 Dec ones in `release/archive/`); mdb_editor to 0.55.0; 3d_viewer +3
+  commits (folder renamed from `3d_viewerRyzen7` to `3d_viewer`); new: 3d_navigator, bafcap_backups,
+  CONTROLfilesDATEM_FraserPRJ, DATEM_SUN, DATEMvin, og3d_projects, gitHubProjects.odt, to_do_3d.odt;
+  extra files in INSTALLERS, TestingDataforapps, vri_qgis_plugin, nomad-synce-installer, GCapAndroid.
+
 ## Latest Build
 - `release/ods_editor-0.4.0.apk`: 2026-12-26, versionCode 5, release-signed (same key as 0.3.0, 7.6 MB). Edits PDFs
   (forms, text boxes, pen, marker) and .csv / .tsv. Notes in `release/RELEASE_NOTES_0.4.0.md`. Published as GitHub release v0.4.0 on 2026-12-26. Installed on the Armor 30 Pro and BV5200 Pro.
